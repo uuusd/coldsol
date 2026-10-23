@@ -1,0 +1,282 @@
+package org.coldsol.signer.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sparrowwallet.hummingbird.UR
+import kotlinx.coroutines.delay
+import org.coldsol.signer.crypto.Base58
+import org.coldsol.signer.solana.Describer
+import org.coldsol.signer.solana.InstructionView
+import org.coldsol.signer.solana.KnownAta
+import org.coldsol.signer.solana.Pda
+import org.coldsol.signer.solana.RecipientCheck
+import org.coldsol.signer.solana.RecipientStatus
+import org.coldsol.signer.solana.Risk
+import org.coldsol.signer.solana.TxSummary
+import org.coldsol.signer.vault.Review
+
+private val SmallSize = 12.sp
+private val AddressSize = 13.sp
+
+/**
+ * Compact review: what leaves the wallet, to whom, and every warning fit on one screen; the full instruction list
+ * is one tap away (opened automatically when something is red). Sign and reject stay fixed at the bottom.
+ */
+@Composable
+fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onReject: () -> Unit, onSign: (manual: Map<String, KnownAta>) -> Unit) {
+    var acknowledged by remember { mutableStateOf(false) }
+    // Destination token accounts the user has matched to a typed wallet address.
+    val manual = remember { mutableStateMapOf<String, KnownAta>() }
+    val summary = (review as? Review.Transaction)?.summary
+    val risk = summary?.worstRisk ?: Risk.WARN
+    val needsAck = summary?.needsAcknowledgement(manual.keys) ?: false
+    var details by remember { mutableStateOf(risk == Risk.DANGER) }
+
+    Page(
+        if (summary != null) "审阅交易" else "审阅消息签名",
+        onReject,
+        bottomBar = { SignBar(risk, needsAck, acknowledged, { acknowledged = it }, preUnlocked, onReject) { onSign(manual.toMap()) } },
+    ) {
+        if (summary != null) {
+            if (!summary.usesDurableNonce) ExpiryTimer()
+            SummaryCard(summary, manual)
+            RiskLines(summary)
+            Small("$walletName · ${review.account.label} · 最高手续费 ${Describer.lamportsToSol(summary.estimatedMaxFeeLamports)} SOL · ${summary.instructions.size} 条指令")
+        } else {
+            review as Review.OffchainMessage
+            Banner(Risk.WARN, "这是消息签名（不是交易）。只签署你能读懂且信任其来源的消息。")
+            InfoCard {
+                Label(if (review.text != null) "消息内容" else "消息内容（非文本，十六进制）")
+                Mono(review.text ?: review.hex, groupAddresses = false, fontSize = AddressSize)
+            }
+            Small("$walletName · ${review.account.label}")
+        }
+        review.origin?.let { Small("请求来源（由联网端声明，不可信）: ${Describer.visible(it)}") }
+
+        TextButton(onClick = { details = !details }, modifier = Modifier.padding(0.dp)) {
+            Text(if (details) "收起明细 ▲" else "查看全部明细 ▼", fontSize = 13.sp)
+        }
+        if (details) Details(review, summary)
+    }
+}
+
+@Composable
+private fun Small(text: String) {
+    Text(text, fontSize = SmallSize, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
+}
+
+/** Fixed bottom bar: the acknowledgement (when needed) and side-by-side reject / sign buttons. */
+@Composable
+private fun ColumnScope.SignBar(
+    risk: Risk, needsAck: Boolean, acknowledged: Boolean, onAck: (Boolean) -> Unit,
+    preUnlocked: Boolean, onReject: () -> Unit, onSign: () -> Unit,
+) {
+    HorizontalDivider()
+    androidx.compose.foundation.layout.Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        if (needsAck) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onAck(!acknowledged) }) {
+                Checkbox(checked = acknowledged, onCheckedChange = onAck)
+                Text(
+                    if (risk == Risk.DANGER) "我已核对，理解上面的风险提示" else "无法离线核对收款人，我已通过其他方式确认",
+                    color = if (risk == Risk.DANGER) DangerColor else WarnColor, fontSize = 13.sp,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("拒绝") }
+            Button(
+                onClick = onSign,
+                enabled = !needsAck || acknowledged,
+                colors = if (risk == Risk.DANGER) ButtonDefaults.buttonColors(containerColor = DangerColor) else ButtonDefaults.buttonColors(),
+                modifier = Modifier.weight(2f),
+            ) { Text(if (preUnlocked) "签名（已预先解锁）" else "验证身份并签名") }
+        }
+    }
+}
+
+/** Elapsed time since the request was scanned: Solflare's recent blockhash expires after roughly 60–90 s. */
+@Composable
+private fun ExpiryTimer() {
+    var seconds by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
+    val color = when { seconds >= 75 -> DangerColor; seconds >= 45 -> WarnColor; else -> Green }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LinearProgressIndicator(progress = { (seconds / 90f).coerceAtMost(1f) }, color = color, modifier = Modifier.weight(1f))
+        Text(if (seconds < 90) "${seconds}s / ~90s" else "可能已失效，请在 Solflare 重新发起", color = color, fontSize = SmallSize)
+    }
+}
+
+/** The few facts that matter most, in large type: amount, recipient and how sure we are about the recipient. */
+@Composable
+private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
+    val payments = s.instructions.filter { it.headline != null }
+    val color = when (s.worstRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
+    InfoCard(color = color.copy(alpha = 0.12f)) {
+        if (payments.isEmpty() && !s.freezesAssets) {
+            Text("不转出资产", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString("、"))
+        }
+        payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual) }
+        if (s.freezesAssets) {
+            if (payments.isNotEmpty()) HorizontalDivider()
+            Text("冻结资产", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
+            Small(s.instructions.filter { it.freezes }.map { it.title }.distinct().joinToString("、"))
+        }
+    }
+}
+
+private val COMPUTE_TITLES = setOf("计算单元上限", "优先费单价", "计算预算设置")
+
+@Composable
+private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
+    val h = v.headline!!
+    val check = v.recipientCheck
+    val matched = check?.let { manual[it.destination] }?.owner
+    Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    when {
+        h.alert != null -> {
+            Mono(h.to, fontSize = AddressSize)
+            Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
+        h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 本机自己的账户", Green) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户已离线验证属于这个钱包，请逐字核对钱包地址", Green) }
+        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) }
+        matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize); Status("✓ 已手动核对：代币账户属于这个钱包", Green) }
+        else -> {
+            Mono(h.to, fontSize = AddressSize)
+            Status(if (check != null) "⚠ 这是对方的代币账户，离线无法确定属于谁。输入对方钱包地址核对（之后会记住）：" else "⚠ 离线无法确定收款人", WarnColor)
+        }
+    }
+    if (check != null && h.status == RecipientStatus.UNKNOWN) {
+        RecipientCheckField(check) { wallet ->
+            if (wallet != null) manual[check.destination] = KnownAta(wallet, check.mint, check.tokenProgram)
+            else manual.remove(check.destination)
+        }
+        if (h.alert != null && matched != null) Status("你输入的钱包与收款账户匹配，但交易中还有可疑的账户创建，请仔细核对", WarnColor)
+    }
+}
+
+@Composable
+private fun Status(text: String, color: androidx.compose.ui.graphics.Color) {
+    Text(text, color = color, fontSize = 13.sp)
+}
+
+/**
+ * Global warnings and every yellow / red instruction, one short line each. The details are collapsed by default,
+ * so an instruction missing here would not be seen at all.
+ */
+@Composable
+private fun RiskLines(s: TxSummary) {
+    val lines = s.warnings + s.instructions
+        // Payment cards already explain an unknown token recipient.
+        .filter { it.risk != Risk.INFO && !(it.recipientCheck != null && it.headline?.alert == null) }
+        .map { it.risk to (it.note?.let { note -> "${it.title}：$note" } ?: it.title) }
+    if (lines.isEmpty()) return
+    InfoCard {
+        lines.forEach { (r, text) ->
+            Text((if (r == Risk.DANGER) "⛔ " else "⚠ ") + text, color = if (r == Risk.DANGER) DangerColor else WarnColor, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun Details(review: Review, s: TxSummary?) {
+    InfoCard {
+        Label("签名账户 · ${review.account.path}")
+        Mono(review.account.address, fontSize = SmallSize)
+    }
+    if (s == null) return
+    s.instructions.forEachIndexed { i, ix ->
+        val riskColor = when (ix.risk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
+        InfoCard(color = when (ix.risk) {
+            Risk.DANGER -> DangerColor.copy(alpha = 0.12f)
+            Risk.WARN -> WarnColor.copy(alpha = 0.10f)
+            Risk.INFO -> MaterialTheme.colorScheme.surfaceVariant
+        }) {
+            Text("${i + 1}. ${ix.title}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            ix.fields.forEach { f ->
+                Label(f.label)
+                // Highlighted values take the card's colour: a lockup date in a red card must not look reassuring.
+                Mono(f.value, f.highlight, fontSize = SmallSize, highlightColor = riskColor)
+            }
+            ix.note?.let {
+                Text(it, fontSize = SmallSize, color = when (ix.risk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green })
+            }
+        }
+    }
+    InfoCard {
+        Label("手续费付款方")
+        Mono(s.feePayer, fontSize = SmallSize)
+        Label("交易版本 · 区块哈希")
+        Mono("${s.version} · ${s.recentBlockhash}", fontSize = SmallSize)
+    }
+}
+
+/** Offline check: does the destination token account belong to the wallet the user meant to pay? */
+@Composable
+private fun RecipientCheckField(check: RecipientCheck, onMatched: (wallet: String?) -> Unit) {
+    var input by remember { mutableStateOf("") }
+    val addr = input.trim()
+    val result: Boolean? = remember(addr) {
+        runCatching { Base58.decode(addr) }.getOrNull()?.takeIf { it.size == 32 }?.let {
+            Pda.associatedTokenAccount(addr, check.mint, check.tokenProgram) == check.destination
+        }
+    }
+    LaunchedEffect(addr, result) { onMatched(if (result == true) addr else null) }
+    OutlinedTextField(
+        value = input,
+        onValueChange = { input = it.filterNot(Char::isWhitespace) },
+        placeholder = { Text("对方钱包地址", fontSize = 13.sp) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
+        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    when {
+        addr.isEmpty() -> {}
+        result == null -> Status("不是有效的 Solana 地址", WarnColor)
+        result -> Status("✓ 匹配：代币将转入这个钱包", Green)
+        else -> Text("✗ 不匹配！收款代币账户不属于这个钱包，不要签名", color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun SignatureScreen(ur: UR, onDone: () -> Unit) {
+    Page("签名完成") {
+        Text("在 Solflare 中点击扫描，扫描下面的二维码，然后由 Solflare 广播交易。")
+        AnimatedUrQr(ur)
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+    }
+}
