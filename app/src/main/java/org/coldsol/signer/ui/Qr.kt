@@ -211,7 +211,8 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                                         return@execute
                                     }
                                     hint = null
-                                    decoder.receivePart(text.lowercase())
+                                    // Hostile frames must not crash the app: drop the frame and keep scanning.
+                                    try { decoder.receivePart(text.lowercase()) } catch (_: Exception) { return@execute } catch (_: OutOfMemoryError) { return@execute }
                                     progress = decoder.estimatedPercentComplete
                                     val result = decoder.result
                                     if (result != null) {

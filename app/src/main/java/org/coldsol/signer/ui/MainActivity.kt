@@ -163,6 +163,9 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             error = e.message; home()
         } catch (e: Exception) {
             error = "无法解析签名请求: ${e.message}"; home()
+        } catch (e: OutOfMemoryError) {
+            // Last line of defence for hostile input: CborGuard should already have rejected it.
+            error = "签名请求数据异常（过大），已拒绝"; home()
         }
     }
 

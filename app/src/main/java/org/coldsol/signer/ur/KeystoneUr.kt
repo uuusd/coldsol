@@ -7,6 +7,7 @@ import co.nstant.`in`.cbor.model.ByteString
 import co.nstant.`in`.cbor.model.DataItem
 import co.nstant.`in`.cbor.model.Map as CborMap
 import co.nstant.`in`.cbor.model.SimpleValue
+import co.nstant.`in`.cbor.model.SimpleValueType
 import co.nstant.`in`.cbor.model.UnicodeString
 import co.nstant.`in`.cbor.model.UnsignedInteger
 import org.coldsol.signer.crypto.DerivationPath
@@ -45,7 +46,7 @@ object KeystoneUr {
         val hdKeys = CborArray()
         keys.forEachIndexed { i, (path, pubkey) ->
             val hdKey = CborMap()
-                .put(uint(2), SimpleValue.FALSE)
+                .put(uint(2), cborFalse())
                 .put(uint(3), ByteString(pubkey))
                 .put(uint(6), keypath(path, masterFingerprint).also { it.setTag(TAG_KEYPATH) })
                 .put(uint(9), UnicodeString("$prefix-$i"))
@@ -60,6 +61,7 @@ object KeystoneUr {
     }
 
     fun decodeSignRequest(cbor: ByteArray): SignRequest {
+        CborGuard.check(cbor)
         val map = CborDecoder.decode(cbor).singleOrNull() as? CborMap ?: throw IllegalArgumentException("sign request is not a CBOR map")
         val requestId = (map.get(uint(1)) as? ByteString)?.bytes
         val signData = (map.get(uint(2)) as? ByteString)?.bytes ?: throw IllegalArgumentException("missing sign-data")
@@ -71,7 +73,7 @@ object KeystoneUr {
         val comps = (keypath.get(uint(1)) as? CborArray)?.dataItems ?: throw IllegalArgumentException("missing path components")
         require(comps.size % 2 == 0) { "malformed path components" }
         val indexes = comps.chunked(2).map { (idx, hardened) ->
-            require(hardened == SimpleValue.TRUE) { "ed25519 只支持硬化路径" }
+            require((hardened as? SimpleValue)?.takeIf { it.tag == null }?.simpleValueType == SimpleValueType.TRUE) { "ed25519 只支持硬化路径" }
             (idx as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("wildcard path not allowed")
         }
         val fp = (keypath.get(uint(2)) as? UnsignedInteger)?.value?.let { v ->
@@ -92,7 +94,7 @@ object KeystoneUr {
 
     private fun keypath(path: DerivationPath, fingerprint: ByteArray): CborMap {
         val comps = CborArray()
-        path.components.forEach { comps.add(UnsignedInteger(it.toLong())); comps.add(SimpleValue.TRUE) }
+        path.components.forEach { comps.add(UnsignedInteger(it.toLong())); comps.add(cborTrue()) }
         return CborMap()
             .put(uint(1), comps)
             .put(uint(2), UnsignedInteger(u32(fingerprint)))
@@ -106,6 +108,10 @@ object KeystoneUr {
     }
 
     private fun uint(v: Int) = UnsignedInteger(v.toLong())
+
+    // Fresh instances: the library's SimpleValue.TRUE/FALSE are shared, mutable (tag) singletons.
+    private fun cborTrue() = SimpleValue(SimpleValueType.TRUE)
+    private fun cborFalse() = SimpleValue(SimpleValueType.FALSE)
 
     private fun u32(b: ByteArray): Long =
         ((b[0].toLong() and 0xff) shl 24) or ((b[1].toLong() and 0xff) shl 16) or ((b[2].toLong() and 0xff) shl 8) or (b[3].toLong() and 0xff)
