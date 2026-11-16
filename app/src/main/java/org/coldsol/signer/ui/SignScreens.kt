@@ -40,6 +40,7 @@ import org.coldsol.signer.solana.InstructionView
 import org.coldsol.signer.solana.KnownAta
 import org.coldsol.signer.solana.Pda
 import org.coldsol.signer.solana.RecipientCheck
+import org.coldsol.signer.solana.Headline
 import org.coldsol.signer.solana.RecipientStatus
 import org.coldsol.signer.solana.Risk
 import org.coldsol.signer.solana.TxSummary
@@ -171,8 +172,8 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
             Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
         h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 本机自己的账户", Green) }
-        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户已离线验证属于这个钱包，请逐字核对钱包地址", Green) }
-        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户已离线验证属于这个钱包，请逐字核对钱包地址", Green); History(h) }
+        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
         matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize); Status("✓ 已手动核对：代币账户属于这个钱包", Green) }
         else -> {
             Mono(h.to, fontSize = AddressSize)
@@ -186,6 +187,13 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
         }
         if (h.alert != null && matched != null) Status("你输入的钱包与收款账户匹配，但交易中还有可疑的账户创建，请仔细核对", WarnColor)
     }
+}
+
+/** Whether this device signed payments to the recipient wallet before. */
+@Composable
+private fun History(h: Headline) {
+    if (h.timesBefore > 0) Status("✓ 本机以前签过 ${h.timesBefore} 笔给这个地址的转账", Green)
+    else Status("本机从未签过给这个地址的转账", WarnColor)
 }
 
 @Composable

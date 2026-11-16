@@ -110,6 +110,27 @@ class WalletStore(private val context: Context) {
         try { return block(seed) } finally { seed.fill(0) }
     }
 
+    /**
+     * The cached public data (fingerprint and account public keys, which give the own-account list, receive
+     * addresses and the connect QR) re-derived from the decrypted seed. A cache that is a correct prefix of the
+     * derived list (an old version kept fewer accounts) is extended silently; any other mismatch rewrites the cache
+     * from the seed and returns false, so a corrupted cache can never stay in use unnoticed.
+     */
+    fun verifyCache(wallet: Wallet, seed: ByteArray): Boolean {
+        val fp = Fingerprint.master(seed)
+        val derived = AccountDeriver.derive(seed, wallet.scheme)
+        val cached = wallet.accounts
+        val ok = fp.contentEquals(wallet.fingerprint) && cached.size <= derived.size &&
+            cached.indices.all { cached[it].publicKey.contentEquals(derived[it].publicKey) }
+        if (ok && cached.size == derived.size) return true
+        prefs.edit()
+            .putString("${wallet.id}.fp", fp.toHex())
+            .putString("${wallet.id}.pubkeys", derived.joinToString(",") { it.publicKey.toHex() })
+            .commit()
+        cache = null
+        return ok
+    }
+
     fun delete(wallet: Wallet) {
         wallet.seedStore.wipe()
         val edit = prefs.edit()

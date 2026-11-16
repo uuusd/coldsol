@@ -26,6 +26,7 @@ object SignLogic {
     /**
      * @param ownLabels labels for every address this device controls (all wallets), used to mark own accounts.
      * @param known address book of previously verified token accounts.
+     * @param history how many transfers were signed to each recipient wallet before.
      */
     fun review(
         req: KeystoneUr.SignRequest,
@@ -33,6 +34,7 @@ object SignLogic {
         accounts: List<Account>,
         ownLabels: Map<String, String> = accounts.associate { it.address to "本钱包 ${it.label}" },
         known: Map<String, KnownAta> = emptyMap(),
+        history: Map<String, Int> = emptyMap(),
     ): Review {
         val fp = req.sourceFingerprint ?: throw RejectedException("请求中缺少主指纹，拒绝签名")
         if (!fp.contentEquals(masterFingerprint)) {
@@ -53,7 +55,7 @@ object SignLogic {
             if (parsed.signers.none { it.contentEquals(account.publicKey) }) {
                 throw RejectedException("此交易不需要 ${account.label} 签名（签名者列表中没有该地址）")
             }
-            return Review.Transaction(account, req.origin, Describer(ownLabels, known).describe(parsed))
+            return Review.Transaction(account, req.origin, Describer(ownLabels, known, history).describe(parsed))
         }
         if (req.signType == KeystoneUr.SIGN_TYPE_TRANSACTION) {
             throw RejectedException("无法解析交易数据（格式不支持或已损坏），拒绝盲签")

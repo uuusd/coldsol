@@ -29,7 +29,14 @@ enum class RecipientStatus {
 }
 
 /** One-line "what leaves the wallet" summary shown at the top of the review screen. */
-class Headline(val amount: String, val to: String, val status: RecipientStatus, val alert: String? = null) {
+class Headline(
+    val amount: String,
+    val to: String,
+    val status: RecipientStatus,
+    val alert: String? = null,
+    /** How many transfers this device signed to the same recipient wallet before (DIRECT / PROVEN only). */
+    val timesBefore: Int = 0,
+) {
     /** The recipient address is known exactly (it may still be the wrong one; see [status]). */
     val resolved: Boolean get() = status != RecipientStatus.UNKNOWN
 }
@@ -55,6 +62,8 @@ class TxSummary(
     val version: String,
     /** Token accounts this transaction proves ownership of (from verified ATA creations), keyed by account. */
     val verifiedAtas: Map<String, KnownAta> = emptyMap(),
+    /** Recipient wallets (not own) whose address is known exactly, remembered after signing for later checks. */
+    val recipients: List<String> = emptyList(),
 ) {
     val headlines: List<Headline> get() = instructions.mapNotNull { it.headline }
 
@@ -79,6 +88,8 @@ class Describer(
     private val ownAccounts: Map<String, String>,
     /** Address book of token accounts verified earlier; entries are re-derived before being trusted. */
     private val known: Map<String, KnownAta> = emptyMap(),
+    /** How many transfers were signed to each recipient wallet before (look-alike / first-time checks). */
+    private val history: Map<String, Int> = emptyMap(),
 ) {
 
     fun describe(msg: Message): TxSummary {
@@ -142,6 +153,8 @@ class Describer(
             views += view
         }
 
+        val recipients = checkRecipients(views)
+
         val signatures = msg.numRequiredSignatures.toLong()
         val limit = cuLimit ?: (200_000L * nonComputeIx).coerceAtMost(1_400_000L)
         val priority = cuPrice.multiply(BigInteger.valueOf(limit)).add(BigInteger.valueOf(999_999)).divide(BigInteger.valueOf(1_000_000))
@@ -169,8 +182,46 @@ class Describer(
             // Only accounts this transaction actually pays: an unrelated ATA creation bundled in by the online
             // side must not make that wallet look like a verified, previously used recipient later.
             verifiedAtas = created.filter { it.valid && it.ata in tokenDestinations(msg) }.associate { it.ata to KnownAta(it.owner, it.mint, it.tokenProgram) },
+            recipients = recipients,
         )
     }
+
+    /**
+     * For every payment whose recipient wallet is known exactly (and not one of ours): attach how often it was paid
+     * before and, for a first-time recipient, flag an address that shares its first and last characters with one of
+     * this device's accounts or a previous recipient (address poisoning). A flagged payment is red, so it needs the
+     * explicit acknowledgement. Returns the recipient wallets to remember after signing.
+     */
+    private fun checkRecipients(views: MutableList<InstructionView>): List<String> {
+        val recipients = mutableListOf<String>()
+        views.replaceAll { v ->
+            val h = v.headline ?: return@replaceAll v
+            if (h.alert != null || (h.status != RecipientStatus.DIRECT && h.status != RecipientStatus.PROVEN)) return@replaceAll v
+            // Split-stake headlines describe a new stake account, not a wallet address.
+            val addr = h.to.takeIf(::isAddress) ?: return@replaceAll v
+            recipients += addr
+            val count = history[addr] ?: 0
+            val alike = if (count == 0) lookAlike(addr) else null
+            if (alike == null) {
+                InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count), v.freezes)
+            } else {
+                val text = "疑似地址投毒：与${alike.second} ${alike.first} 首尾相同，但不是同一个地址！"
+                InstructionView(v.title, v.fields, Risk.DANGER, text + (v.note?.let { "（$it）" } ?: ""), v.recipientCheck,
+                    Headline(h.amount, h.to, h.status, "⛔ $text"), v.freezes)
+            }
+        }
+        return recipients.distinct()
+    }
+
+    /** An own account or previous recipient with the same first and last [EDGE] characters as [a], but different. */
+    private fun lookAlike(a: String): Pair<String, String>? {
+        fun similar(b: String) = b != a && b.length >= EDGE && b.take(EDGE) == a.take(EDGE) && b.takeLast(EDGE) == a.takeLast(EDGE)
+        ownAccounts.keys.firstOrNull(::similar)?.let { return it to "本机账户（${ownAccounts[it]}）" }
+        history.keys.firstOrNull(::similar)?.let { return it to "你以前转过账的地址" }
+        return null
+    }
+
+    private fun isAddress(s: String): Boolean = runCatching { Base58.decode(s).size == 32 }.getOrDefault(false)
 
     private fun system(msg: Message, ix: Message.Instruction, acc: (Int) -> String, index: Int, stake: StakeSetup): InstructionView {
         val d = Bytes(ix.data)
@@ -592,6 +643,9 @@ class Describer(
     }
 
     companion object {
+        /** Number of leading and trailing base58 characters compared for look-alike addresses. */
+        private const val EDGE = 3
+
         /** Above a stake account's rent reserve (0.00228288 SOL for 200 bytes), with headroom for rent changes. */
         private val SPLIT_FUNDING_LIMIT: BigInteger = BigInteger.valueOf(3_000_000)
         private const val SPLIT_FUNDING_NOTE = "存入拆分目标账户的 SOL 远超拆分所需的租金。拆分后这个账户的提取权限继承自原质押账户，" +

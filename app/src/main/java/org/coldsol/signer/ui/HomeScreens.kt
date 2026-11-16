@@ -132,7 +132,7 @@ private fun PreUnlockCard(wallets: List<Wallet>, unlocked: UnlockState?, onUnloc
 }
 
 @Composable
-fun SettingsTab(walletCount: Int, addressBookSize: Int, onClearAddressBook: () -> Unit) {
+fun SettingsTab(walletCount: Int, addressBookSize: Int, historySize: Int, onClearAddressBook: () -> Unit, onClearHistory: () -> Unit) {
     Page("设置", bottomInset = false) {
         Label("已验证的收款人（地址簿）")
         InfoCard {
@@ -140,6 +140,13 @@ fun SettingsTab(walletCount: Int, addressBookSize: Int, onClearAddressBook: () -
             Label("签名成功后，交易中能证明归属的代币账户（以及你手动核对过的）会被记住，以后转给同一收款人时直接显示钱包地址。每条记录使用前都会重新推导校验。")
         }
         OutlinedButton(onClick = onClearAddressBook, enabled = addressBookSize > 0, modifier = Modifier.fillMaxWidth()) { Text("清空地址簿") }
+
+        Label("收款地址记录")
+        InfoCard {
+            Text("已记住 $historySize 个收款钱包")
+            Label("每签一笔转账，就记住收款钱包地址和签名次数（只有地址和次数；签了但没广播的也算）。之后审阅时会显示“从未签过”或“签过 N 笔”，并对首尾相同但中间不同的地址（地址投毒）发出红色警告，必须勾选确认才能签名。")
+        }
+        OutlinedButton(onClick = onClearHistory, enabled = historySize > 0, modifier = Modifier.fillMaxWidth()) { Text("清空记录") }
 
         Label("关于")
         InfoCard {

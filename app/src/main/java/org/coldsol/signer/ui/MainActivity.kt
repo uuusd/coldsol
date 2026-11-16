@@ -43,6 +43,7 @@ import org.coldsol.signer.crypto.Bip39
 import org.coldsol.signer.crypto.toHex
 import org.coldsol.signer.ur.KeystoneUr
 import org.coldsol.signer.vault.AddressBook
+import org.coldsol.signer.vault.RecipientHistory
 import org.coldsol.signer.vault.RejectedException
 import org.coldsol.signer.vault.Review
 import org.coldsol.signer.vault.SeedStore
@@ -80,8 +81,9 @@ class MainActivity : FragmentActivity() {
         injected = debugInjectedParts(intent)
         val store = WalletStore(applicationContext)
         val addressBook = AddressBook(applicationContext)
+        val history = RecipientHistory(applicationContext)
         val bip39 = Bip39(assets.open("bip39_english.txt").bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() })
-        setContent { ColdSolTheme { App(this, store, addressBook, bip39, injected) } }
+        setContent { ColdSolTheme { App(this, store, addressBook, history, bip39, injected) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -96,7 +98,7 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun App(activity: FragmentActivity, store: WalletStore, addressBook: AddressBook, bip39: Bip39, injectedParts: List<String>?) {
+private fun App(activity: FragmentActivity, store: WalletStore, addressBook: AddressBook, history: RecipientHistory, bip39: Bip39, injectedParts: List<String>?) {
     var screen by remember { mutableStateOf<Screen>(if (store.isEmpty) Screen.Welcome else Screen.Tabs(Tab.WALLETS)) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -157,7 +159,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             val wallet = store.byFingerprint(fp)
                 ?: throw RejectedException("本机没有主指纹为 ${fp.toHex()} 的钱包。这个请求来自 Solflare 中连接的另一台设备，或对应的钱包已被删除。")
             val ownLabels = store.wallets.flatMap { w -> w.accounts.map { it.address to "${w.name} ${it.label}" } }.toMap()
-            val review = SignLogic.review(req, wallet.fingerprint, wallet.accounts, ownLabels, addressBook.all())
+            val review = SignLogic.review(req, wallet.fingerprint, wallet.accounts, ownLabels, addressBook.all(), history.all())
             screen = Screen.ReviewRequest(wallet.id, req, review)
         } catch (e: RejectedException) {
             error = e.message; home()
@@ -223,7 +225,8 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             onScanned = ::onScanned,
                             onError = { error = it; home() },
                         )
-                        Tab.SETTINGS -> SettingsTab(store.wallets.size, addressBook.size, onClearAddressBook = { addressBook.clear(); revision++ })
+                        Tab.SETTINGS -> SettingsTab(store.wallets.size, addressBook.size, history.size,
+                            onClearAddressBook = { addressBook.clear(); revision++ }, onClearHistory = { history.clear(); revision++ })
                     }
                 }
                 TabBar(s.tab) { screen = Screen.Tabs(it) }
@@ -293,7 +296,12 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                 val pre = session?.takeIf { it.walletId == s.walletId && it.isActive }
                 if (w == null) home() else key(s.request) { ReviewScreen(s.review, w.name, preUnlocked = pre != null, onReject = home, onSign = { manual ->
                     run {
-                        val sign = { seed: ByteArray -> SignLogic.sign(seed, s.review.account, s.request.signData) }
+                        val sign = { seed: ByteArray ->
+                            // The review used cached public keys (own accounts, look-alike checks): refuse if they no
+                            // longer match the seed. The cache is repaired; the request must be scanned again.
+                            if (!store.verifyCache(w, seed)) throw RejectedException("本机缓存的公钥与种子不一致，已根据种子重建。请重新扫描签名请求，并核对 Solflare 中的地址。")
+                            SignLogic.sign(seed, s.review.account, s.request.signData)
+                        }
                         // A pre-unlocked seed signs once and is wiped; if it expired meanwhile, fall back to the prompt.
                         val presigned = pre?.let { p -> withContext(Dispatchers.Default) { p.consume(sign) } }
                         if (pre != null) lock()
@@ -302,7 +310,11 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             val cipher = activity.authenticate(decrypt, "签名 · ${w.name}", s.review.account.address, w.pinOnly)
                             withContext(Dispatchers.Default) { store.withSeed(w, cipher, sign) }
                         }
-                        (s.review as? Review.Transaction)?.let { addressBook.remember(it.summary.verifiedAtas + manual) }
+                        (s.review as? Review.Transaction)?.let { t ->
+                            addressBook.remember(t.summary.verifiedAtas + manual)
+                            val own = store.wallets.flatMap { x -> x.accounts.map { it.address } }.toSet()
+                            history.remember((t.summary.recipients + manual.values.map { it.owner }).filter { it !in own })
+                        }
                         screen = Screen.Signed(UR(KeystoneUr.TYPE_SOL_SIGNATURE, KeystoneUr.encodeSignature(s.request.requestId, sig)))
                     }
                 }) }
