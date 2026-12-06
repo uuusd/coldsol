@@ -147,7 +147,7 @@ class StoreRepairTest {
         try { Journal.add(j, Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", "g1")); fail("no exception") } catch (_: StorageException) {}
         assertTrue(Journal.entries(j).isEmpty())
         val p = FakePrefs(1)
-        try { Journal.generation(p); fail("no exception") } catch (_: StorageException) {}
+        try { Journal.generation(p, "ids"); fail("no exception") } catch (_: StorageException) {}
         assertTrue(p.map.isEmpty())
     }
 
@@ -157,13 +157,13 @@ class StoreRepairTest {
      */
     @Test fun staleEntryAfterIndexRebuildKeepsSeed() {
         val d = FakeStorage(); d.addSeed("aaaaaaaa"); d.index("aaaaaaaa")
-        val stale = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs))
+        val stale = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs, "ids"))
         Journal.add(d.journal, stale)                       // create committed, clearing the entry failed
         d.prefs.map.clear()                                 // the index is lost
         assertTrue(!StoreRepair.run(d, "ids"))              // first start: no index, seed kept
         assertTrue("seed-aaaaaaaa.enc" in d.files)
         d.addSeed("bbbbbbbb")                               // the user creates another wallet: a new index
-        Journal.generation(d.prefs); d.prefs.map["ids"] = "bbbbbbbb"; d.prefs.map["bbbbbbbb.name"] = "y"
+        Journal.generation(d.prefs, "ids"); d.prefs.map["ids"] = "bbbbbbbb"; d.prefs.map["bbbbbbbb.name"] = "y"
         assertTrue(!StoreRepair.run(d, "ids"))              // restart
         assertTrue("seed-aaaaaaaa.enc" in d.files && "aaaaaaaa" in d.keys)
         assertTrue(Journal.entries(d.journal).isEmpty())
@@ -188,10 +188,10 @@ class StoreRepairTest {
     /** A failed migration write keeps the old record and leaves no half-migrated index in memory. */
     @Test fun failedMigrationKeepsOldRecord() {
         val prefs = FakePrefs(1); val old = oldRecord()
-        StoreRepair.migrateLegacy(prefs, old, "ids")
+        StoreRepair.migrateLegacy(prefs, old, "ids", FakePrefs())
         assertTrue(prefs.map.isEmpty())
         assertEquals("73c5da0a", old.map["fp"])
-        StoreRepair.migrateLegacy(prefs, old, "ids")
+        StoreRepair.migrateLegacy(prefs, old, "ids", FakePrefs())
         assertEquals("w0", prefs.map["ids"])
         assertTrue(old.map.isEmpty())
     }
@@ -200,7 +200,7 @@ class StoreRepairTest {
     @Test fun migrationAddsToExistingIndex() {
         val prefs = FakePrefs(); prefs.map["ids"] = "aaaaaaaa"; prefs.map["aaaaaaaa.name"] = "x"
         val old = oldRecord()
-        StoreRepair.migrateLegacy(prefs, old, "ids")
+        StoreRepair.migrateLegacy(prefs, old, "ids", FakePrefs())
         assertEquals("w0,aaaaaaaa", prefs.map["ids"])
         assertEquals("73c5da0a", prefs.map["w0.fp"])
         assertTrue(old.map.isEmpty())
@@ -209,11 +209,56 @@ class StoreRepairTest {
     /** Already migrated (old record left by a failed clear): the index is not rewritten, the old record goes. */
     @Test fun migrationIsIdempotent() {
         val prefs = FakePrefs(); val old = oldRecord()
-        StoreRepair.migrateLegacy(prefs, old, "ids")
+        StoreRepair.migrateLegacy(prefs, old, "ids", FakePrefs())
         val after = HashMap(prefs.map)
         val again = oldRecord()
-        StoreRepair.migrateLegacy(prefs, again, "ids")
+        StoreRepair.migrateLegacy(prefs, again, "ids", FakePrefs())
         assertEquals(after, prefs.map)
         assertTrue(again.map.isEmpty())
+    }
+
+    /** BOTH-R2 (round 6): the very first create on an empty install is interrupted after the seed is written. */
+    @Test fun firstCreateOnEmptyInstallIsRolledBack() {
+        val d = FakeStorage()
+        val entry = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs, "ids"))
+        assertEquals("", d.prefs.map["ids"])                 // initialised, empty index: not a lost one
+        Journal.add(d.journal, entry)
+        d.addSeed("aaaaaaaa")                                 // killed before the index commit
+        assertTrue(StoreRepair.run(d, "ids"))
+        assertTrue(d.files.isEmpty() && d.keys.isEmpty())
+        assertTrue(Journal.entries(d.journal).isEmpty())
+    }
+
+    /** An existing index keeps its wallet list when a generation is added to it. */
+    @Test fun generationKeepsExistingIndex() {
+        val d = device(); d.prefs.map.remove(Journal.GENERATION)
+        Journal.generation(d.prefs, "ids")
+        assertEquals("aaaaaaaa", d.prefs.map["ids"])
+    }
+
+    /**
+     * BOTH-R2 (round 6): the old version 0.1 record survived (its clear failed) and a later delete of the legacy
+     * wallet was interrupted after the index write. Migration must not bring w0 back; the delete is finished.
+     */
+    @Test fun legacyDeleteIsNotUndoneByMigration() {
+        val d = FakeStorage()
+        d.files += "seed.enc"; d.keys += "w0"
+        val gen = Journal.generation(d.prefs, "ids")
+        Journal.add(d.journal, Journal.Entry(Journal.Op.DELETE, "w0", gen))   // index already without w0
+        val old = oldRecord()                                                 // left over from the migration
+        StoreRepair.migrateLegacy(d.prefs, old, "ids", d.journal)
+        assertEquals("", d.prefs.map["ids"])
+        assertTrue(old.map.isEmpty())
+        val legacy = object : RepairStorage by d { override fun wipe(id: String) { if (id == "w0") { d.files -= "seed.enc"; d.keys -= "w0" } } }
+        assertTrue(StoreRepair.run(legacy, "ids"))
+        assertTrue("seed.enc" !in d.files && "w0" !in d.keys)
+    }
+
+    /** A DELETE entry of another index generation does not stop the migration (the seed stays reachable). */
+    @Test fun staleLegacyDeleteDoesNotBlockMigration() {
+        val prefs = FakePrefs(); val journal = FakePrefs()
+        Journal.add(journal, Journal.Entry(Journal.Op.DELETE, "w0", "old-generation"))
+        StoreRepair.migrateLegacy(prefs, oldRecord(), "ids", journal)
+        assertEquals("w0", prefs.map["ids"])
     }
 }

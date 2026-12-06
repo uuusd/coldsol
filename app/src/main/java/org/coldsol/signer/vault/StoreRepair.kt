@@ -58,13 +58,18 @@ object Journal {
     private fun raw(journal: SharedPreferences) = journal.getStringSet(KEY, emptySet())!!.toSet()
 
     /**
-     * The index generation, created (and committed) if the index has none yet. Throws [StorageException] when it
-     * cannot be written: no operation starts then.
+     * The index generation, created (and committed) if the index has none yet, together with an empty index when
+     * there is none: an initialised index without wallets ("ids" present, empty) is then distinguishable from a lost
+     * one, so even the very first create can be rolled back. Throws [StorageException] when it cannot be written:
+     * no operation starts then.
      */
-    fun generation(prefs: SharedPreferences): String {
+    fun generation(prefs: SharedPreferences, idsKey: String): String {
         prefs.getString(GENERATION, null)?.let { return it }
         val g = java.util.UUID.randomUUID().toString()
-        prefs.commitOrRestore { putString(GENERATION, g) }
+        prefs.commitOrRestore {
+            putString(GENERATION, g)
+            if (!prefs.contains(idsKey)) putString(idsKey, "")
+        }
         return g
     }
 
@@ -128,9 +133,16 @@ object StoreRepair {
      * Version 0.1 kept a single wallet in the "vault" preferences with "seed.enc". It becomes wallet "w0" (its seed
      * stays where it is). The old record is cleared only after the index is read back and holds that same wallet.
      */
-    fun migrateLegacy(prefs: SharedPreferences, old: SharedPreferences, idsKey: String) {
+    fun migrateLegacy(prefs: SharedPreferences, old: SharedPreferences, idsKey: String, journal: SharedPreferences) {
         val fp = old.getString("fp", null) ?: return
         val id = "w0"
+        // The legacy wallet was being deleted (against this very index) when the old record survived: do not bring
+        // it back. The repair that runs next finishes the delete.
+        val generation = prefs.getString(Journal.GENERATION, null)
+        if (Journal.entries(journal).any { it.op == Journal.Op.DELETE && it.id == id && it.generation == generation }) {
+            old.edit().clear().commit()
+            return
+        }
         fun migrated() = id in prefs.getString(idsKey, "")!!.split(",") &&
             prefs.getBoolean("$id.legacy", false) && prefs.getString("$id.fp", null) == fp
         if (!migrated()) {

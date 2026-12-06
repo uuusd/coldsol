@@ -79,7 +79,7 @@ class WalletStore(private val context: Context) {
     /** Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet. */
     /** Journalled before the seed is written: an interrupted create is wiped at the next start (see [StoreRepair]). */
     fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, scheme: PathScheme, pinOnly: Boolean) {
-        val entry = Journal.Entry(Journal.Op.CREATE, id, Journal.generation(prefs))
+        val entry = Journal.Entry(Journal.Op.CREATE, id, Journal.generation(prefs, KEY_IDS))
         Journal.add(journal, entry)
         seedStore(id).save(pending, authenticatedCipher, seed)
         try {
@@ -154,7 +154,7 @@ class WalletStore(private val context: Context) {
     fun delete(wallet: Wallet) {
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
         // Journalled first, so a delete interrupted after the index write is finished at the next start.
-        val entry = Journal.Entry(Journal.Op.DELETE, wallet.id, Journal.generation(prefs))
+        val entry = Journal.Entry(Journal.Op.DELETE, wallet.id, Journal.generation(prefs, KEY_IDS))
         Journal.add(journal, entry)
         val gone = prefs.all.keys.filter { it.startsWith("${wallet.id}.") }
         try {
@@ -164,6 +164,8 @@ class WalletStore(private val context: Context) {
             throw e
         }
         cache = null
+        // A leftover version 0.1 record would bring the legacy wallet back at the next start.
+        if (wallet.id == "w0") runCatching { context.getSharedPreferences("vault", Context.MODE_PRIVATE).edit().clear().commit() }
         wallet.seedStore.wipe()
         Journal.remove(journal, entry)
     }
@@ -199,7 +201,7 @@ class WalletStore(private val context: Context) {
      * first wallet without touching its encrypted file or Keystore keys, then drop the old preferences.
      */
     private fun migrateSingleWallet() =
-        StoreRepair.migrateLegacy(prefs, context.getSharedPreferences("vault", Context.MODE_PRIVATE), KEY_IDS)
+        StoreRepair.migrateLegacy(prefs, context.getSharedPreferences("vault", Context.MODE_PRIVATE), KEY_IDS, journal)
 
     companion object {
         private const val KEY_IDS = "ids"
