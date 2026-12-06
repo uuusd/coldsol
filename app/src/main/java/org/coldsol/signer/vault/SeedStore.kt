@@ -79,10 +79,8 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     }
 
     fun wipe() {
-        if (file.exists()) {
-            file.writeBytes(ByteArray(file.length().toInt()))
-            file.delete()
-        }
+        wipeFile(file)
+        wipeFile(File(file.parentFile, file.name + ".tmp"))
         keyStore().run { deleteEntry(alias(0)); deleteEntry(alias(1)) }
     }
 
@@ -170,6 +168,18 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
         fun legacy(context: Context) = SeedStore(context, "seed.enc", "coldsol-seed-key")
+        /** Overwrites a (ciphertext) file with zeros before deleting it. */
+        fun wipeFile(f: File) {
+            if (f.exists()) {
+                f.writeBytes(ByteArray(f.length().toInt()))
+                f.delete()
+            }
+        }
+
+        fun aliases(): List<String> = runCatching {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().toList()
+        }.getOrDefault(emptyList())
+
         fun forWallet(context: Context, id: String) = SeedStore(context, "seed-$id.enc", "coldsol-$id-key")
     }
 }

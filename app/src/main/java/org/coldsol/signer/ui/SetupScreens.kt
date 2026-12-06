@@ -176,7 +176,7 @@ fun ConfigureScreen(
     Page("钱包设置", onBack, bottomBar = {
         val target = activePass
         if (usePassphrase && !systemIme && target != null) {
-            fun edit(f: (String) -> String) { if (target == 0) passphrase = f(passphrase).take(100) else confirm = f(confirm).take(100) }
+            fun edit(f: (String) -> String) { if (target == 0) passphrase = f(passphrase) else confirm = f(confirm) }
             InAppKeyboard(letters = false, onChar = { c -> edit { it + c } }, onBackspace = { edit { it.dropLast(1) } },
                 onSpace = { edit { "$it " } }, onDone = { activePass = if (target == 0) 1 else null })
         }
@@ -215,7 +215,9 @@ fun ConfigureScreen(
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = { systemIme = false }) { Text("改回应用内键盘", fontSize = 13.sp) }
             }
-            if (confirm.isNotEmpty() && confirm != passphrase) Banner(Risk.WARN, "两次输入不一致")
+            if (passphrase.length > MAX_PASSPHRASE || confirm.length > MAX_PASSPHRASE)
+                Banner(Risk.DANGER, "密码超过 $MAX_PASSPHRASE 个字符，无法保存。不会截断，请检查输入。")
+            else if (confirm.isNotEmpty() && confirm != passphrase) Banner(Risk.WARN, "两次输入不一致")
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = pinOnly, onCheckedChange = { pinOnly = it })
@@ -228,7 +230,7 @@ fun ConfigureScreen(
             Label("账户 1 地址（请与原钱包中的地址核对）")
             Mono(preview ?: "计算中…", highlight = preview != null)
         }
-        val valid = !usePassphrase || (passphrase.isNotEmpty() && passphrase == confirm)
+        val valid = !usePassphrase || (passphrase.isNotEmpty() && passphrase == confirm && passphrase.length <= MAX_PASSPHRASE)
         Button(onClick = { onSave(effectivePass, scheme, pinOnly, name.trim().ifEmpty { defaultName }) }, enabled = valid && preview != null, modifier = Modifier.fillMaxWidth()) {
             Text("加密保存")
         }

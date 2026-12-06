@@ -62,8 +62,15 @@ fun SecretBox(
     }
 }
 
-private const val LETTER_ROWS = "qwertyuiop|asdfghjkl|zxcvbnm"
-private const val SYMBOL_ROWS = "1234567890|-/:;()$&@\"|.,?!'#%*+=|_\\[]{}<>^~`"
+private const val LETTER_ROWS = "qwertyuiop\nasdfghjkl\nzxcvbnm"
+private const val SYMBOL_ROWS = "1234567890\n-/:;()$&@\"\n.,?!'#%*+=|\n_\\[]{}<>^~`"
+
+/** Every character the full keyboard can type (with shift and space): all of printable ASCII. */
+internal val KEYBOARD_CHARS: Set<Char> =
+    (LETTER_ROWS + LETTER_ROWS.uppercase() + SYMBOL_ROWS).filter { it != '\n' }.toSet() + ' '
+
+/** BIP39 sets no limit; past this the passphrase is refused with an error, never cut short. */
+const val MAX_PASSPHRASE = 1024
 
 /**
  * The in-app keyboard. [letters] = lowercase a–z only (recovery words); otherwise shift and a symbols page cover
@@ -79,7 +86,7 @@ fun ColumnScope.InAppKeyboard(
 ) {
     var shift by remember { mutableStateOf(false) }
     var symbols by remember { mutableStateOf(false) }
-    val rows = (if (symbols && !letters) SYMBOL_ROWS else LETTER_ROWS).split('|')
+    val rows = (if (symbols && !letters) SYMBOL_ROWS else LETTER_ROWS).split('\n')
     Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

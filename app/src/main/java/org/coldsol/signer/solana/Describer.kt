@@ -36,6 +36,12 @@ class Headline(
     val alert: String? = null,
     /** How many transfers this device signed to the same recipient wallet before (DIRECT / PROVEN only). */
     val timesBefore: Int = 0,
+    /**
+     * The recipient comes from matching a classic SPL Token account address to a wallet's ATA. That proves who the
+     * account was created for, not who owns it now: its owner can hand it over with SetAuthority. Token-2022 ATAs
+     * are created with ImmutableOwner, and an ATA created or checked earlier in this transaction is proven.
+     */
+    val ownerMayChange: Boolean = false,
 ) {
     /** The recipient address is known exactly (it may still be the wrong one; see [status]). */
     val resolved: Boolean get() = status != RecipientStatus.UNKNOWN
@@ -223,11 +229,11 @@ class Describer(
             val count = history[addr] ?: 0
             val alike = if (count == 0) lookAlike(addr) else null
             if (alike == null) {
-                InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count), v.freezes)
+                InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count, ownerMayChange = h.ownerMayChange), v.freezes)
             } else {
                 val text = "疑似地址投毒：与${alike.second} ${alike.first} 首尾相同，但不是同一个地址！"
                 InstructionView(v.title, v.fields, Risk.DANGER, text + (v.note?.let { "（$it）" } ?: ""), v.recipientCheck,
-                    Headline(h.amount, h.to, h.status, "⛔ $text"), v.freezes)
+                    Headline(h.amount, h.to, h.status, "⛔ $text", ownerMayChange = h.ownerMayChange), v.freezes)
             }
         }
         return recipients.distinct()
@@ -526,11 +532,18 @@ class Describer(
         // owner can be changed with SetAuthority. One changed in this very transaction is never shown as verified.
         fun ownerChanging(dst: String?) = dst != null && (dst in reassigned || ANY in reassigned)
         val ownerChangeNote = "同一笔交易里有变更代币账户权限（SetAuthority）的指令：收款账户在转账时的所有者无法离线确认"
+        // Only an ATA created / checked by an instruction before this transfer proves its owner at execution time:
+        // Create fails on an existing account and CreateIdempotent fails when the existing account's owner differs.
+        val here = msg.instructions.indexOfFirst { it === ix }
+        fun before(c: CreatedAta) = msg.instructions.indexOfFirst { it === c.instruction } in 0 until here
+        val classic = program == Programs.TOKEN
         return when (d.u8(0)) {
             3 -> {
                 val dst = raw(msg, ix.accounts.getOrNull(1))
-                val c = created.firstOrNull { it.valid && it.ata == dst }
+                val createdHere = created.firstOrNull { it.valid && it.ata == dst && before(it) }
+                val c = createdHere
                     ?: dst?.let { d -> known[d]?.takeIf { it.ata() == d }?.let { k -> CreatedAta(ix, d, k.owner, k.mint, k.tokenProgram, true) } }
+                val mayChange = classic && createdHere == null
                 val base = listOf(Field("从代币账户", acc(0)), Field("到代币账户", acc(1)), Field("数量（原始单位）", d.u64(1).toString(), true), Field("签名者", acc(2)))
                 val rawAmount = "${d.u64(1)} 最小单位"
                 when {
@@ -540,7 +553,7 @@ class Describer(
                         headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
                     c != null -> InstructionView("转账代币 ($prog)", listOf(Field("收款钱包 ✓", label(c.owner), true), Field("代币", tokenLabel(c.mint))) + base,
                         Risk.WARN, "旧式 Transfer 指令不含小数位，数量为最小单位",
-                        headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner)))
+                        headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner), ownerMayChange = mayChange))
                     else -> InstructionView("转账代币 ($prog)", base, Risk.WARN,
                         "旧式 Transfer 指令不包含代币种类，无法离线确认收款钱包",
                         headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
@@ -560,7 +573,7 @@ class Describer(
                 }
                 val unverified = Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN)
                 val head = listOf(Field("代币", tokenLabel(mint), true), amount)
-                val viaCreate = created.firstOrNull { it.valid && it.ata == dst && it.mint == mint && it.tokenProgram == program }
+                val viaCreate = created.firstOrNull { it.valid && it.ata == dst && it.mint == mint && it.tokenProgram == program && before(it) }
                 val ownOwner = ownAccounts.keys.firstOrNull { Pda.associatedTokenAccount(it, mint, program) == dst }
                 val decoy = created.firstOrNull { it.mint == mint && it.ata != dst && it.owner !in ownAccounts }
                 val remembered = known[dst]?.takeIf { it.mint == mint && it.tokenProgram == program && it.ata() == dst }
@@ -572,13 +585,13 @@ class Describer(
                         headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner)))
                     ownOwner != null -> InstructionView(title, head + Field("收款钱包 ✓", label(ownOwner), true) + tail,
                         note = "已离线核对：收款账户是本钱包自己的关联代币账户（ATA）地址",
-                        headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF))
+                        headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF, ownerMayChange = classic))
                     decoy != null -> InstructionView(title, head + tail, Risk.DANGER,
                         "交易为 ${decoy.owner} 创建了代币账户，但代币实际转入另一个账户！这是典型的替换收款人攻击。",
                         RecipientCheck(mint, program, dst), Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ 疑似替换收款人攻击：收款账户与交易中创建的账户不一致"))
                     remembered != null -> InstructionView(title, head + Field("收款钱包 ✓", label(remembered.owner), true) + tail,
                         note = "已离线核对：与之前核对过的收款人 ATA 地址一致（地址簿）",
-                        headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner)))
+                        headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner), ownerMayChange = classic))
                     else -> InstructionView(title, head + tail, Risk.WARN,
                         "“到”是对方的代币账户，不是钱包地址。交易里没有能证明它属于谁的信息，请输入对方钱包地址核对（核对一次后会记住）。",
                         RecipientCheck(mint, program, dst), unverified)
@@ -588,8 +601,17 @@ class Describer(
                 Field("代币账户", acc(0)), Field("被授权者", acc(if (d.u8(0) == 13) 2 else 1), true), Field("数量（原始单位）", d.u64(1).toString(), true),
             ), Risk.DANGER, "被授权者可以在额度内转走你的代币")
             5 -> InstructionView("撤销授权 (Revoke)", listOf(Field("代币账户", acc(0))))
-            6 -> InstructionView("变更代币账户权限 (SetAuthority)", listOf(Field("账户", acc(0), true), Field("数据", ix.data.toHexShort())),
-                Risk.DANGER, "可能把代币账户的控制权交给他人")
+            6 -> {
+                val kind = when (d.u8(1)) { 0 -> "铸币权限"; 1 -> "冻结权限"; 2 -> "账户所有者"; 3 -> "关闭账户权限"; else -> "权限类型 #${d.u8(1)}" }
+                val newAuthority = when (d.u8(2)) {
+                    0 -> "无（撤销该权限）"
+                    1 -> label(Base58.encode(ix.data.copyOfRange(3, 35)))
+                    else -> throw IllegalArgumentException("SetAuthority 参数格式异常")
+                }
+                InstructionView("变更代币账户权限 (SetAuthority)",
+                    listOf(Field("账户", acc(0), true), Field("变更的权限", kind, true), Field("新权限人", newAuthority, true)),
+                    Risk.DANGER, "可能把代币账户（或代币）的控制权交给他人")
+            }
             9 -> if (isOwn(msg, ix.accounts.getOrNull(1))) {
                 InstructionView("关闭代币账户", listOf(Field("代币账户", acc(0)), Field("余额退回到", acc(1), true)),
                     note = "账户的租金（如果是 wSOL 账户，还包括其中的全部 SOL）退回到你自己的账户")

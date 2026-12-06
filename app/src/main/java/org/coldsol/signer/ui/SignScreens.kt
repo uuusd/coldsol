@@ -41,6 +41,7 @@ import org.coldsol.signer.solana.KnownAta
 import org.coldsol.signer.solana.Pda
 import org.coldsol.signer.solana.RecipientCheck
 import org.coldsol.signer.solana.Headline
+import org.coldsol.signer.solana.Programs
 import org.coldsol.signer.solana.RecipientStatus
 import org.coldsol.signer.solana.Risk
 import org.coldsol.signer.solana.TxSummary
@@ -164,6 +165,11 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
             Text(if (payments.isEmpty() && !s.freezesAssets) "无法确定资产影响" else "另有无法确定影响的操作",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
             Small(unexplained.map { it.title }.distinct().joinToString("、"))
+            // The fields that decide the effect (delegate, amount, new authority, program) belong on the first screen.
+            unexplained.flatMap { v -> v.fields.filter { it.highlight } }.distinctBy { it.label to it.value }.forEach { f ->
+                Label(f.label)
+                Mono(f.value, fontSize = AddressSize)
+            }
         }
         if (s.freezesAssets) {
             if (payments.isNotEmpty()) HorizontalDivider()
@@ -174,6 +180,12 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
 }
 
 private val COMPUTE_TITLES = setOf("计算单元上限", "优先费单价", "计算预算设置")
+
+/** Classic SPL Token accounts can be handed to a new owner; an ATA address only says who it was created for. */
+private const val OWNER_MAY_CHANGE = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者。"
+
+@Composable
+private fun muted() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
 
 @Composable
 private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
@@ -186,10 +198,13 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
             Mono(h.to, fontSize = AddressSize)
             Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
+        h.status == RecipientStatus.SELF && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("地址匹配：收款账户是本钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE", muted()) }
         h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 本机自己的账户", Green) }
-        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户地址已离线核对：是这个钱包的标准关联账户（ATA）。请逐字核对钱包地址", Green); History(h) }
+        h.status == RecipientStatus.PROVEN && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("地址匹配：收款账户是这个钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE 请逐字核对钱包地址", muted()); History(h) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 已离线核对：收款账户属于这个钱包（本交易中先创建/校验了该账户，或为所有者不可变的 Token-2022 账户）。请逐字核对钱包地址", Green); History(h) }
         h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
-        matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize); Status("✓ 已手动核对：代币账户属于这个钱包", Green) }
+        matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize)
+            Status("已手动核对：收款账户是这个钱包的标准代币账户（ATA）地址。" + if (check?.tokenProgram == Programs.TOKEN) OWNER_MAY_CHANGE else "", muted()) }
         else -> {
             Mono(h.to, fontSize = AddressSize)
             Status(if (check != null) "⚠ 这是对方的代币账户，离线无法确定属于谁。输入对方钱包地址核对（之后会记住）：" else "⚠ 离线无法确定收款人", WarnColor)

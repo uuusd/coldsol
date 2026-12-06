@@ -6,7 +6,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -70,6 +72,23 @@ private sealed class Screen {
 class MainActivity : FragmentActivity() {
     // Debug-only injected QR parts; a state so a new injection reaches the running UI without rebuilding it.
     private var injected by mutableStateOf<List<String>?>(null)
+
+    /** The current gesture started while another app's window covered part of the screen: drop all of it. */
+    private var obscuredGesture = false
+
+    /**
+     * filterTouchesWhenObscured only drops touches that pass through another window. An overlay that covers just part
+     * of the screen (FLAG_WINDOW_IS_PARTIALLY_OBSCURED) can still hide what is being confirmed, so a gesture
+     * flagged either way is ignored as a whole and the user is told why.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            obscuredGesture = ev.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+            if (obscuredGesture) Toast.makeText(this, "有其他应用的窗口覆盖在屏幕上，已忽略这次点击。请关闭悬浮窗后再操作。", Toast.LENGTH_LONG).show()
+        }
+        if (obscuredGesture) return false
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,7 +160,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
         busy = true
         scope.launch {
             try { block() }
-            catch (e: AuthCancelledException) { error = "已取消：${e.message}" }
+            catch (e: AuthCancelledException) { error = e.message?.takeIf { it.isNotBlank() }?.let { "已取消：$it" } ?: "已取消验证" }
             catch (e: RejectedException) { error = e.message }
             catch (e: Exception) { error = "${e.javaClass.simpleName}: ${e.message}" }
             finally { busy = false; revision++ }

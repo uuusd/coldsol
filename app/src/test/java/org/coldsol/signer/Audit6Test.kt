@@ -134,4 +134,39 @@ class Audit6Test {
             assertTrue(e.message!!.contains("16"))
         }
     }
+
+    private fun ata22(owner: ByteArray) = Base58.decode(Pda.associatedTokenAccount(Base58.encode(owner), Base58.encode(usdc), Programs.TOKEN_2022))
+
+    /** SOL-R1: a classic SPL ATA match never claims the current owner; the status is flagged. */
+    @Test fun classicAtaMatchIsFlagged() {
+        val self = describe(TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet)), readonlyUnsigned = listOf(usdc, token))
+            .ix(Programs.TOKEN, listOf(ata(friendWallet), usdc, ata(me), me), transferChecked)).headlines.single()
+        assertEquals(RecipientStatus.SELF, self.status)
+        assertTrue(self.ownerMayChange)
+    }
+
+    /** SOL-R1: Token-2022 ATAs have an immutable owner. */
+    @Test fun token2022AtaIsProven() {
+        val t22 = Base58.decode(Programs.TOKEN_2022)
+        val h = describe(TestTx(listOf(me), writableUnsigned = listOf(ata22(me), tokenAccount), readonlyUnsigned = listOf(usdc, t22))
+            .ix(Programs.TOKEN_2022, listOf(tokenAccount, usdc, ata22(me), me), transferChecked)).headlines.single()
+        assertEquals(RecipientStatus.SELF, h.status)
+        assertTrue(!h.ownerMayChange)
+    }
+
+    /** SOL-R1: an ATA created before the transfer is proven; created after, it proves nothing. */
+    @Test fun createOrderMatters() {
+        fun tx(createFirst: Boolean): org.coldsol.signer.solana.TxSummary {
+            var t = TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet)), readonlyUnsigned = listOf(friendWallet, usdc, system, token, ataProg))
+            val create = { x: TestTx -> x.ix(Programs.ASSOCIATED_TOKEN, listOf(me, ata(friendWallet), friendWallet, usdc, system, token), byteArrayOf(1)) }
+            val pay = { x: TestTx -> x.ix(Programs.TOKEN, listOf(ata(me), usdc, ata(friendWallet), me), transferChecked) }
+            t = if (createFirst) pay(create(t)) else create(pay(t))
+            return describe(t)
+        }
+        val first = tx(true).headlines.single()
+        assertEquals(RecipientStatus.PROVEN, first.status)
+        assertTrue(!first.ownerMayChange)
+        val after = tx(false).headlines.single()
+        assertEquals(RecipientStatus.UNKNOWN, after.status)
+    }
 }
