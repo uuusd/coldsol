@@ -33,7 +33,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.fragment.app.FragmentActivity
 import com.sparrowwallet.hummingbird.UR
-import com.sparrowwallet.hummingbird.URDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -42,6 +41,7 @@ import org.coldsol.signer.BuildConfig
 import org.coldsol.signer.crypto.Bip39
 import org.coldsol.signer.crypto.toHex
 import org.coldsol.signer.ur.KeystoneUr
+import org.coldsol.signer.ur.UrSession
 import org.coldsol.signer.vault.AddressBook
 import org.coldsol.signer.vault.RecipientHistory
 import org.coldsol.signer.vault.RejectedException
@@ -78,6 +78,8 @@ class MainActivity : FragmentActivity() {
         if (!BuildConfig.DEBUG) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // Other apps cannot draw over the review screen to trick a tap on "sign" (tapjacking).
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
+        // Android 11 has no setHideOverlayWindows: drop any touch that arrives while another window covers ours.
+        window.decorView.filterTouchesWhenObscured = true
         injected = debugInjectedParts(intent)
         val store = WalletStore(applicationContext)
         val addressBook = AddressBook(applicationContext)
@@ -111,6 +113,11 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
 
     fun lock() { session?.wipe(); session = null }
 
+    // Bumped whenever the app leaves the foreground. Work that started before (a pre-unlock, a signature) and
+    // finishes after must not take effect: the user is no longer looking at what it was for.
+    var stops by remember { mutableIntStateOf(0) }
+    val backgrounded = "应用在验证或签名过程中切到了后台，本次操作已作废。请重新操作。"
+
     LaunchedEffect(session) {
         val sess = session ?: return@LaunchedEffect
         // Keep the screen on while unlocked: the screen going off stops the activity, which locks.
@@ -124,7 +131,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) lock() }
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) { stops++; lock() } }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer); lock() }
     }
@@ -144,10 +151,12 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
     val home = { screen = if (store.isEmpty) Screen.Welcome else Screen.Tabs(Tab.WALLETS) }
 
     fun preUnlock(w: Wallet) = run {
+        val started = stops
         val decrypt = withContext(Dispatchers.IO) { w.seedStore.decryptCipher() }
         val cipher = activity.authenticate(decrypt, "预先解锁 · ${w.name}", "3 分钟内签名无需再次验证", w.pinOnly)
         val seed = withContext(Dispatchers.Default) { store.loadSeed(w, cipher) }
         lock()
+        if (stops != started) { seed.fill(0); throw RejectedException(backgrounded) }
         session = UnlockSession(w.id, seed, SystemClock::elapsedRealtime)
     }
 
@@ -173,9 +182,9 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
 
     LaunchedEffect(injectedParts) {
         if (injectedParts == null || store.isEmpty) return@LaunchedEffect
-        val decoder = URDecoder()
-        injectedParts.forEach { if (decoder.result == null) decoder.receivePart(it.lowercase()) }
-        decoder.result?.ur?.let(::onScanned)
+        val session = UrSession(SCAN_TYPES, MAX_REQUEST_BYTES)
+        val done = injectedParts.asSequence().map { session.receive(it) }.firstOrNull { it is UrSession.Step.Done } as UrSession.Step.Done?
+        done?.ur?.let(::onScanned)
     }
 
     BackHandler(enabled = screen != Screen.Tabs(Tab.WALLETS) && screen != Screen.Welcome) {
@@ -296,6 +305,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                 val pre = session?.takeIf { it.walletId == s.walletId && it.isActive }
                 if (w == null) home() else key(s.request) { ReviewScreen(s.review, w.name, preUnlocked = pre != null, onReject = home, onSign = { manual ->
                     run {
+                        val started = stops
                         val sign = { seed: ByteArray ->
                             // The review used cached public keys (own accounts, look-alike checks): refuse if they no
                             // longer match the seed. The cache is repaired; the request must be scanned again.
@@ -310,10 +320,13 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             val cipher = activity.authenticate(decrypt, "签名 · ${w.name}", s.review.account.address, w.pinOnly)
                             withContext(Dispatchers.Default) { store.withSeed(w, cipher, sign) }
                         }
+                        // Rejected, left or backgrounded meanwhile: the signature is discarded, never shown.
+                        if (stops != started || screen !== s) throw RejectedException(backgrounded)
                         (s.review as? Review.Transaction)?.let { t ->
-                            addressBook.remember(t.summary.verifiedAtas + manual)
                             val own = store.wallets.flatMap { x -> x.accounts.map { it.address } }.toSet()
-                            history.remember((t.summary.recipients + manual.values.map { it.owner }).filter { it !in own })
+                            val saved = addressBook.remember(t.summary.verifiedAtas + manual) and
+                                history.remember((t.summary.recipients + manual.values.map { it.owner }).filter { it !in own })
+                            if (!saved) error = "收款人记录未能写入存储（不影响本次签名）"
                         }
                         screen = Screen.Signed(UR(KeystoneUr.TYPE_SOL_SIGNATURE, KeystoneUr.encodeSignature(s.request.requestId, sig)))
                     }

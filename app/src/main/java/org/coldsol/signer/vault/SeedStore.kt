@@ -97,6 +97,31 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
         info.userAuthenticationType == KeyProperties.AUTH_DEVICE_CREDENTIAL
     }.getOrNull()
 
+    enum class Protection(val label: String, val hardware: Boolean) {
+        STRONGBOX("StrongBox 安全芯片加密", true),
+        TEE("TEE 可信执行环境加密", true),
+        SOFTWARE("软件密钥库加密（没有硬件保护）", false),
+        UNKNOWN("加密密钥的安全级别未知", false),
+    }
+
+    /**
+     * Where the key protecting the seed really lives, as the Keystore reports it (not what was asked for at
+     * creation). Android 12+ reports StrongBox / TEE / software; Android 11 only whether it is in secure hardware.
+     */
+    fun protection(): Protection = runCatching {
+        val key = keyStore().getKey(alias(currentSlot()), null) as SecretKey
+        val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo
+        if (android.os.Build.VERSION.SDK_INT >= 31) when (info.securityLevel) {
+            KeyProperties.SECURITY_LEVEL_STRONGBOX -> Protection.STRONGBOX
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> Protection.TEE
+            KeyProperties.SECURITY_LEVEL_SOFTWARE -> Protection.SOFTWARE
+            else -> Protection.UNKNOWN
+        } else {
+            @Suppress("DEPRECATION")
+            if (info.isInsideSecureHardware) Protection.TEE else Protection.SOFTWARE
+        }
+    }.getOrDefault(Protection.UNKNOWN)
+
     private fun syncDirectory(dir: File) {
         val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
         try { Os.fsync(fd) } finally { Os.close(fd) }

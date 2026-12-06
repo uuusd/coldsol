@@ -59,8 +59,9 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
     // Destination token accounts the user has matched to a typed wallet address.
     val manual = remember { mutableStateMapOf<String, KnownAta>() }
     val summary = (review as? Review.Transaction)?.summary
-    val risk = summary?.worstRisk ?: Risk.WARN
-    val needsAck = summary?.needsAcknowledgement(manual.keys) ?: false
+    val binaryMessage = (review as? Review.OffchainMessage)?.binary == true
+    val risk = summary?.worstRisk ?: if (binaryMessage) Risk.DANGER else Risk.WARN
+    val needsAck = summary?.needsAcknowledgement(manual.keys) ?: binaryMessage
     var details by remember { mutableStateOf(risk == Risk.DANGER) }
 
     Page(
@@ -76,8 +77,15 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
         } else {
             review as Review.OffchainMessage
             Banner(Risk.WARN, "这是消息签名（不是交易）。只签署你能读懂且信任其来源的消息。")
+            if (review.binary) Banner(Risk.DANGER, "消息不是可读文本，无法判断它的含义。除非你确切知道这串数据是什么，否则不要签名。")
+            review.header?.let { header ->
+                InfoCard {
+                    Label("标准链下消息头")
+                    header.forEach { (k, v) -> Label(k); Mono(v, groupAddresses = false, fontSize = SmallSize) }
+                }
+            }
             InfoCard {
-                Label(if (review.text != null) "消息内容" else "消息内容（非文本，十六进制）")
+                Label((if (review.text != null) "消息内容" else "消息内容（非文本，十六进制）") + " · 签名覆盖全部 ${review.size} 字节")
                 Mono(review.text ?: review.hex, groupAddresses = false, fontSize = AddressSize)
             }
             Small("$walletName · ${review.account.label}")
@@ -145,11 +153,18 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
     val payments = s.instructions.filter { it.headline != null }
     val color = when (s.worstRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
     InfoCard(color = color.copy(alpha = 0.12f)) {
-        if (payments.isEmpty() && !s.freezesAssets) {
+        val unexplained = s.unexplained
+        if (payments.isEmpty() && !s.freezesAssets && unexplained.isEmpty()) {
             Text("不转出资产", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString("、"))
         }
         payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual) }
+        if (unexplained.isNotEmpty()) {
+            if (payments.isNotEmpty()) HorizontalDivider()
+            Text(if (payments.isEmpty() && !s.freezesAssets) "无法确定资产影响" else "另有无法确定影响的操作",
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
+            Small(unexplained.map { it.title }.distinct().joinToString("、"))
+        }
         if (s.freezesAssets) {
             if (payments.isNotEmpty()) HorizontalDivider()
             Text("冻结资产", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
@@ -172,7 +187,7 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
             Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
         h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 本机自己的账户", Green) }
-        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户已离线验证属于这个钱包，请逐字核对钱包地址", Green); History(h) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 代币账户地址已离线核对：是这个钱包的标准关联账户（ATA）。请逐字核对钱包地址", Green); History(h) }
         h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
         matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize); Status("✓ 已手动核对：代币账户属于这个钱包", Green) }
         else -> {
@@ -275,7 +290,7 @@ private fun RecipientCheckField(check: RecipientCheck, onMatched: (wallet: Strin
     when {
         addr.isEmpty() -> {}
         result == null -> Status("不是有效的 Solana 地址", WarnColor)
-        result -> Status("✓ 匹配：代币将转入这个钱包", Green)
+        result -> Status("✓ 匹配：收款账户是这个钱包的标准关联代币账户（ATA）地址", Green)
         else -> Text("✗ 不匹配！收款代币账户不属于这个钱包，不要签名", color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }

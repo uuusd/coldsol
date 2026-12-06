@@ -11,11 +11,12 @@ class RecipientHistory(context: Context) {
 
     fun all(): Map<String, Int> = prefs.all.mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }.toMap()
 
-    fun remember(recipients: Collection<String>) {
-        if (recipients.isEmpty()) return
+    /** Returns false when the write did not reach the disk. */
+    fun remember(recipients: Collection<String>): Boolean {
+        if (recipients.isEmpty()) return true
         val edit = prefs.edit()
         recipients.distinct().forEach { a -> edit.putInt(a, prefs.getInt(a, 0) + 1) }
-        edit.commit()
+        return edit.commit()
     }
 
     fun clear() { prefs.edit().clear().commit() }

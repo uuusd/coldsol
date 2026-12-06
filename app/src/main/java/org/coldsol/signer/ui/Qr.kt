@@ -57,7 +57,8 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.sparrowwallet.hummingbird.UR
-import com.sparrowwallet.hummingbird.URDecoder
+import org.coldsol.signer.ur.KeystoneUr
+import org.coldsol.signer.ur.UrSession
 import com.sparrowwallet.hummingbird.UREncoder
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
@@ -157,7 +158,8 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
     var camera by remember { mutableStateOf<Camera?>(null) }
     var torch by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
-    val decoder = remember { URDecoder() }
+    // Touched only on the analysis thread: decoding hostile frames must never block the UI.
+    val session = remember { UrSession(SCAN_TYPES, MAX_REQUEST_BYTES) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     DisposableEffect(Unit) {
@@ -204,21 +206,15 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                                 reader.decodeWithState(BinaryBitmap(HybridBinarizer(PlanarYUVLuminanceSource(y, w, h, 0, 0, w, h, false)))).text
                             } catch (_: NotFoundException) { null } finally { reader.reset() }
                             if (text != null) {
+                                val step = if (!text.lowercase().startsWith("ur:")) null else session.receive(text)
                                 ContextCompat.getMainExecutor(ctx).execute {
                                     if (done) return@execute
-                                    if (!text.lowercase().startsWith("ur:")) {
-                                        hint = "这不是 Solflare 的签名二维码，请对准 Solflare 显示的动态二维码"
-                                        return@execute
-                                    }
-                                    hint = null
-                                    // Hostile frames must not crash the app: drop the frame and keep scanning.
-                                    try { decoder.receivePart(text.lowercase()) } catch (_: Exception) { return@execute } catch (_: OutOfMemoryError) { return@execute }
-                                    progress = decoder.estimatedPercentComplete
-                                    val result = decoder.result
-                                    if (result != null) {
-                                        done = true
-                                        if (result.type == com.sparrowwallet.hummingbird.ResultType.SUCCESS) onResult(result.ur)
-                                        else onError(result.error ?: "二维码解码失败")
+                                    when (step) {
+                                        null -> hint = "这不是 Solflare 的签名二维码，请对准 Solflare 显示的动态二维码"
+                                        is UrSession.Step.Ignored -> hint = step.reason
+                                        is UrSession.Step.Progress -> { hint = null; progress = step.fraction }
+                                        is UrSession.Step.Done -> { done = true; onResult(step.ur) }
+                                        is UrSession.Step.Failed -> { done = true; onError(step.message) }
                                     }
                                 }
                             }
@@ -246,3 +242,9 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
         }
     }
 }
+
+/** UR types the scanner accepts; anything else is ignored before decoding. */
+val SCAN_TYPES = setOf(KeystoneUr.TYPE_SOL_SIGN_REQUEST)
+
+/** Largest sign request accepted from the camera, before any decoding. */
+const val MAX_REQUEST_BYTES = 16 * 1024

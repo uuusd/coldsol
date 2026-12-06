@@ -17,11 +17,12 @@ class AddressBook(context: Context) {
         if (parts.size != 3) null else ata to KnownAta(parts[0], parts[1], parts[2])
     }.toMap()
 
-    fun remember(entries: Map<String, KnownAta>) {
-        if (entries.isEmpty()) return
+    /** Returns false when the write did not reach the disk. */
+    fun remember(entries: Map<String, KnownAta>): Boolean {
+        if (entries.isEmpty()) return true
         val edit = prefs.edit()
         entries.forEach { (ata, k) -> edit.putString(ata, "${k.owner}|${k.mint}|${k.tokenProgram}") }
-        edit.commit()
+        return edit.commit()
     }
 
     fun clear() { prefs.edit().clear().commit() }

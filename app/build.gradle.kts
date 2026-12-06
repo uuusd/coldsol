@@ -61,7 +61,7 @@ android {
 }
 
 dependencies {
-    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("com.sparrowwallet:hummingbird:1.7.6")
     implementation("co.nstant.in:cbor:0.9")
     implementation("com.google.zxing:core:3.5.3")

@@ -83,6 +83,17 @@ class AuditRound4Test {
         assertEquals(Risk.INFO, describe(normal).worstRisk)
     }
 
+    /** 2026-12-06 audit SOL-M3: many deposits, each under the limit, are summed per split destination. */
+    @Test fun splitFundingIsSummedPerDestination() {
+        val s = ByteArray(32) { 4 }
+        val x = ByteArray(32) { 5 }
+        var tx = TestTx(listOf(me), writableUnsigned = listOf(s, x), readonlyUnsigned = listOf(system, stakeProg))
+        repeat(5) { tx = tx.ix(Programs.SYSTEM, listOf(me, x), TestTx.u32(2) + TestTx.u64(2_000_000)) }
+        val sum = describe(tx.ix(Programs.STAKE, listOf(s, x, me), TestTx.u32(3) + TestTx.u64(1_000_000)).build())
+        assertEquals(Risk.DANGER, sum.worstRisk)
+        assertTrue(sum.needsAcknowledgement(emptySet()))
+    }
+
     private fun lockupArgs(ts: Long?, epoch: Long?, custodian: ByteArray?): ByteArray =
         (ts?.let { byteArrayOf(1) + TestTx.u64(it) } ?: byteArrayOf(0)) +
             (epoch?.let { byteArrayOf(1) + TestTx.u64(it) } ?: byteArrayOf(0)) +

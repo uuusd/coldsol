@@ -14,14 +14,29 @@ sealed class Review {
     abstract val origin: String?
 
     class Transaction(override val account: Account, override val origin: String?, val summary: TxSummary) : Review()
-    class OffchainMessage(override val account: Account, override val origin: String?, val text: String?, val hex: String) : Review()
+    class OffchainMessage(
+        override val account: Account,
+        override val origin: String?,
+        /** The whole message body as text, or null when it is not plain printable text. */
+        val text: String?,
+        /** Hex of the whole signed payload (never truncated: longer messages are refused). */
+        val hex: String,
+        /** Number of bytes the signature covers. */
+        val size: Int,
+        /** Decoded header of the standard off-chain format, or null for a raw message. */
+        val header: List<Pair<String, String>>? = null,
+    ) : Review() {
+        /** Not readable text: the user cannot tell what it means, so signing needs an explicit tick. */
+        val binary: Boolean get() = text == null
+    }
 }
 
 class RejectedException(message: String) : Exception(message)
 
 /** Everything that decides whether a request may be signed. Pure Kotlin so it can be unit tested. */
 object SignLogic {
-    private const val MAX_TEXT = 4000
+    /** 2 KiB shows whole on screen as hex (4096 digits) or text. */
+    private const val MAX_MESSAGE_BYTES = 2048
 
     /**
      * @param ownLabels labels for every address this device controls (all wallets), used to mark own accounts.
@@ -68,9 +83,47 @@ object SignLogic {
         if (!req.signData.startsWith(OFFCHAIN_PREFIX) && req.signData.contains(account.publicKey)) {
             throw RejectedException("这条“消息”里包含本账户的公钥，可能是一笔伪装成消息的交易，拒绝签名")
         }
-        return Review.OffchainMessage(account, req.origin, printableText(req.signData), req.signData.toHex().let {
-            if (it.length > MAX_TEXT) it.take(MAX_TEXT) + "…" else it
-        })
+        // Everything signed must be on screen: a message too long to show whole is refused, never cut short.
+        if (req.signData.size > MAX_MESSAGE_BYTES) {
+            throw RejectedException("消息过长（${req.signData.size} 字节），本机无法完整显示，拒绝签名")
+        }
+        if (req.signData.startsWith(OFFCHAIN_PREFIX)) {
+            val (header, body) = offchain(req.signData, account)
+            return Review.OffchainMessage(account, req.origin, printableText(body), req.signData.toHex(), req.signData.size, header)
+        }
+        return Review.OffchainMessage(account, req.origin, printableText(req.signData), req.signData.toHex(), req.signData.size)
+    }
+
+    /**
+     * Splits a standard off-chain message into its header fields and body. Two layouts are in use: the current
+     * one (version, application domain, format, signers, length) and the original agave one (version, format,
+     * length). The declared length must match the body exactly; anything else is refused.
+     */
+    private fun offchain(data: ByteArray, account: Account): Pair<List<Pair<String, String>>, ByteArray> {
+        val p = OFFCHAIN_PREFIX.size
+        fun u8(i: Int) = data[i].toInt() and 0xff
+        fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
+        if (data.size < p + 4 || u8(p) != 0) throw RejectedException("不支持的链下消息版本，拒绝签名")
+        val formatName = { f: Int -> when (f) { 0 -> "0（ASCII）"; 1 -> "1（UTF-8，限长）"; 2 -> "2（UTF-8，扩展）"; else -> throw RejectedException("链下消息格式 $f 未知，拒绝签名") } }
+        // Current layout: version, 32-byte application domain, format, signer count, signers, u16 length.
+        val signersAt = p + 1 + 32 + 2
+        if (data.size >= signersAt) {
+            val count = u8(p + 1 + 32 + 1)
+            val lenAt = signersAt + 32 * count
+            if (count > 0 && data.size >= lenAt + 2 && u16(lenAt) == data.size - lenAt - 2) {
+                val signers = (0 until count).map { data.copyOfRange(signersAt + 32 * it, signersAt + 32 * it + 32) }
+                if (signers.none { it.contentEquals(account.publicKey) }) throw RejectedException("链下消息的签名者列表中没有 ${account.label}，拒绝签名")
+                val header = listOf(
+                    "格式" to formatName(u8(p + 33)),
+                    "应用域" to data.copyOfRange(p + 1, p + 33).toHex(),
+                    "签名者" to signers.joinToString("\n") { org.coldsol.signer.crypto.Base58.encode(it) },
+                )
+                return header to data.copyOfRange(lenAt + 2, data.size)
+            }
+        }
+        // Original layout: version, format, u16 length.
+        if (u16(p + 2) == data.size - p - 4) return listOf("格式" to formatName(u8(p + 1))) to data.copyOfRange(p + 4, data.size)
+        throw RejectedException("链下消息的头部与长度不符，拒绝签名")
     }
 
     /** Derives the key, checks it matches the reviewed account and signs the exact bytes that were reviewed. */
@@ -101,6 +154,6 @@ object SignLogic {
         // Control and invisible formatting characters (bidi overrides, zero-width) could make the text
         // look different from what is signed, so such messages are only shown as hex.
         if (text.any { (it.isISOControl() && it != '\n' && it != '\r' && it != '\t') || Character.getType(it) == Character.FORMAT.toInt() }) return null
-        return if (text.length > MAX_TEXT) text.take(MAX_TEXT) + "…" else text
+        return text
     }
 }

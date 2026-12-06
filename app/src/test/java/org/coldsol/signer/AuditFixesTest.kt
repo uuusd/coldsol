@@ -41,7 +41,7 @@ class AuditFixesTest {
         // Our key anywhere in an opaque blob is enough to refuse.
         try { SignLogic.review(message(ByteArray(7) + me + ByteArray(3)), fp, accounts); fail("must reject") } catch (_: RejectedException) {}
         // The standard off-chain format carries the signer in its header and stays allowed.
-        val offchain = byteArrayOf(0xff.toByte()) + "solana offchain".toByteArray() + byteArrayOf(0) + ByteArray(32) + byteArrayOf(0, 1) + me + "hi".toByteArray()
+        val offchain = byteArrayOf(0xff.toByte()) + "solana offchain".toByteArray() + byteArrayOf(0) + ByteArray(32) + byteArrayOf(0, 1) + me + byteArrayOf(2, 0) + "hi".toByteArray()
         assertTrue(SignLogic.review(message(offchain), fp, accounts) is Review.OffchainMessage)
         // A plain text sign-in message is fine.
         assertTrue(SignLogic.review(message("Sign in to example.com".toByteArray()), fp, accounts) is Review.OffchainMessage)

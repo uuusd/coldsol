@@ -69,6 +69,12 @@ class TxSummary(
 
     val freezesAssets: Boolean get() = instructions.any { it.freezes }
 
+    /**
+     * Red instructions whose effect on assets is not captured by a payment headline or the freeze flag (unknown
+     * programs, Approve, SetAuthority, …). With these present the summary must never claim "nothing leaves".
+     */
+    val unexplained: List<InstructionView> get() = instructions.filter { it.risk == Risk.DANGER && it.headline == null && !it.freezes }
+
     val worstRisk: Risk get() = (instructions.map { it.risk } + warnings.map { it.first }).maxOrNull() ?: Risk.INFO
 
     /**
@@ -100,6 +106,7 @@ class Describer(
         var nonComputeIx = 0
 
         val created = createdAtas(msg)
+        val reassigned = reassignedAccounts(msg)
         val stake = stakeSetup(msg)
 
         if (msg.lookups.isNotEmpty()) {
@@ -121,7 +128,7 @@ class Describer(
                     }
                     Programs.SYSTEM -> { nonComputeIx++; system(msg, ix, acc, i, stake) }
                     Programs.STAKE -> { nonComputeIx++; stake(msg, ix, acc) }
-                    Programs.TOKEN, Programs.TOKEN_2022 -> { nonComputeIx++; token(msg, ix, acc, program, created) }
+                    Programs.TOKEN, Programs.TOKEN_2022 -> { nonComputeIx++; token(msg, ix, acc, program, created, reassigned) }
                     Programs.ASSOCIATED_TOKEN -> {
                         nonComputeIx++
                         val kind = when (ix.data.firstOrNull()?.toInt() ?: 0) { 0 -> "创建"; 1 -> "创建（若不存在）"; else -> null }
@@ -137,7 +144,7 @@ class Describer(
                             kind == null -> unknown(program, ix, acc)
                             c == null -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "账户在查找表中或参数缺失，无法离线校验")
                             !c.valid -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "代币账户地址与所有者钱包不对应（不是标准 ATA）")
-                            else -> InstructionView("$kind 代币账户 (ATA)", fields, note = "已离线验证：该代币账户属于上面的所有者钱包。创建需支付约 0.00204 SOL 租金")
+                            else -> InstructionView("$kind 代币账户 (ATA)", fields, note = "已离线核对：该代币账户地址是上面所有者钱包的标准 ATA。创建需支付约 0.00204 SOL 租金")
                         }
                     }
                     Programs.MEMO, Programs.MEMO_V1 -> {
@@ -155,7 +162,20 @@ class Describer(
 
         val recipients = checkRecipients(views)
 
-        val signatures = msg.numRequiredSignatures.toLong()
+        val token2022Transfer = msg.instructions.any { ix ->
+            Base58.encode(msg.accountKeys[ix.programIdIndex]) == Programs.TOKEN_2022 && ix.data.firstOrNull()?.toInt() in setOf(3, 12)
+        }
+        if (token2022Transfer) {
+            warnings += Risk.WARN to "Token-2022 代币转账：该代币可能设置了转账手续费（对方实际到账少于显示的数量）或转账钩子（Transfer Hook，转账时会调用代币发行方指定的程序）。这些离线无法确认。"
+        }
+
+        // Precompile instructions start with the number of signatures they verify; each costs 5000 lamports too.
+        val precompileSigs = msg.instructions.sumOf { ix ->
+            if (Base58.encode(msg.accountKeys[ix.programIdIndex]) in Programs.PRECOMPILES) (ix.data.firstOrNull()?.toLong()?.and(0xff) ?: 0L) else 0L
+        }
+        val signatures = msg.numRequiredSignatures.toLong() + precompileSigs
+        // Without a SetComputeUnitLimit the runtime grants up to 200k CU per instruction: an upper bound (built-in
+        // programs get less), so the fee shown is a maximum, never an underestimate.
         val limit = cuLimit ?: (200_000L * nonComputeIx).coerceAtMost(1_400_000L)
         val priority = cuPrice.multiply(BigInteger.valueOf(limit)).add(BigInteger.valueOf(999_999)).divide(BigInteger.valueOf(1_000_000))
         val maxFee = BigInteger.valueOf(5000L * signatures).add(priority)
@@ -181,7 +201,7 @@ class Describer(
             version = msg.version?.let { "v$it" } ?: "legacy",
             // Only accounts this transaction actually pays: an unrelated ATA creation bundled in by the online
             // side must not make that wallet look like a verified, previously used recipient later.
-            verifiedAtas = created.filter { it.valid && it.ata in tokenDestinations(msg) }.associate { it.ata to KnownAta(it.owner, it.mint, it.tokenProgram) },
+            verifiedAtas = created.filter { it.valid && it.ata in tokenDestinations(msg) && it.ata !in reassigned && ANY !in reassigned }.associate { it.ata to KnownAta(it.owner, it.mint, it.tokenProgram) },
             recipients = recipients,
         )
     }
@@ -244,7 +264,7 @@ class Describer(
                         headline = Headline(amount, acc(1), RecipientStatus.UNKNOWN, alert = "⛔ 收款地址无法离线确认"))
                     // web3.js splitWithSeed funds the destination with the rent reserve only; more than that ends up
                     // under the source's withdrawer, which is not visible offline.
-                    to in stake.splitDestinations && d.u64(4) > SPLIT_FUNDING_LIMIT -> InstructionView("转账 SOL", fields, Risk.DANGER,
+                    to in stake.splitDestinations && stake.fund(to, d.u64(4)) > SPLIT_FUNDING_LIMIT -> InstructionView("转账 SOL", fields, Risk.DANGER,
                         SPLIT_FUNDING_NOTE, headline = Headline(amount, "拆分出的质押账户 ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
                     else -> InstructionView("转账 SOL", fields, headline = Headline(amount, acc(1), directOrSelf(to)))
                 }
@@ -317,7 +337,7 @@ class Describer(
                 // not visible offline, so this is "known address", not "proven ours".
                 // A split needs only the rent reserve in its destination. A larger deposit is the attack where the
                 // "source" is a stranger's stake account naming us as staker: the deposit goes to their withdrawer.
-                created in stake.splitDestinations && lamports > SPLIT_FUNDING_LIMIT -> return InstructionView("$title · 质押账户", fields,
+                created in stake.splitDestinations && stake.fund(created, lamports) > SPLIT_FUNDING_LIMIT -> return InstructionView("$title · 质押账户", fields,
                     Risk.DANGER, SPLIT_FUNDING_NOTE,
                     headline = Headline(amount, "拆分出的质押账户 ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
                 created in stake.splitDestinations -> return InstructionView("$title · 质押账户", fields,
@@ -448,7 +468,16 @@ class Describer(
 
     private class StakeInit(val staker: String?, val withdrawer: String?)
 
-    private class StakeSetup(val initialized: Map<String, StakeInit>, val splitDestinations: Set<String>)
+    private class StakeSetup(val initialized: Map<String, StakeInit>, val splitDestinations: Set<String>) {
+        private val funded = mutableMapOf<String, BigInteger>()
+
+        /**
+         * Adds a deposit into a split destination and returns the running total, so several deposits that are each
+         * below the limit cannot together move a large amount under a stranger's withdrawer.
+         */
+        fun fund(destination: String, lamports: BigInteger): BigInteger =
+            (funded[destination] ?: BigInteger.ZERO).add(lamports).also { funded[destination] = it }
+    }
 
     /**
      * Stake accounts this message initialises (with their authorities) and the destinations of splits
@@ -488,9 +517,15 @@ class Describer(
         else -> program
     }
 
-    private fun token(msg: Message, ix: Message.Instruction, acc: (Int) -> String, program: String, created: List<CreatedAta>): InstructionView {
+    private fun token(
+        msg: Message, ix: Message.Instruction, acc: (Int) -> String, program: String, created: List<CreatedAta>, reassigned: Set<String>,
+    ): InstructionView {
         val d = Bytes(ix.data)
         val prog = if (program == Programs.TOKEN_2022) "Token-2022" else "SPL Token"
+        // An ATA address proves who the account was created for, not who owns it now: a classic SPL Token account's
+        // owner can be changed with SetAuthority. One changed in this very transaction is never shown as verified.
+        fun ownerChanging(dst: String?) = dst != null && (dst in reassigned || ANY in reassigned)
+        val ownerChangeNote = "同一笔交易里有变更代币账户权限（SetAuthority）的指令：收款账户在转账时的所有者无法离线确认"
         return when (d.u8(0)) {
             3 -> {
                 val dst = raw(msg, ix.accounts.getOrNull(1))
@@ -501,6 +536,8 @@ class Describer(
                 when {
                     dst == null -> InstructionView("转账代币 ($prog)", base, Risk.DANGER, "收款账户在地址查找表中，离线无法知道代币转给了谁",
                         headline = Headline(rawAmount, acc(1), RecipientStatus.UNKNOWN))
+                    ownerChanging(dst) -> InstructionView("转账代币 ($prog)", base, Risk.DANGER, ownerChangeNote,
+                        headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
                     c != null -> InstructionView("转账代币 ($prog)", listOf(Field("收款钱包 ✓", label(c.owner), true), Field("代币", tokenLabel(c.mint))) + base,
                         Risk.WARN, "旧式 Transfer 指令不含小数位，数量为最小单位",
                         headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner)))
@@ -528,17 +565,19 @@ class Describer(
                 val decoy = created.firstOrNull { it.mint == mint && it.ata != dst && it.owner !in ownAccounts }
                 val remembered = known[dst]?.takeIf { it.mint == mint && it.tokenProgram == program && it.ata() == dst }
                 when {
+                    ownerChanging(dst) -> InstructionView(title, head + tail, Risk.DANGER, ownerChangeNote,
+                        headline = Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN))
                     viaCreate != null -> InstructionView(title, head + Field("收款钱包 ✓", label(viaCreate.owner), true) + tail,
-                        note = "已离线验证：收款代币账户属于上面的钱包",
+                        note = "已离线核对：收款账户是上面这个钱包的标准关联代币账户（ATA）地址",
                         headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner)))
                     ownOwner != null -> InstructionView(title, head + Field("收款钱包 ✓", label(ownOwner), true) + tail,
-                        note = "已离线验证：收款方是本钱包自己的账户",
+                        note = "已离线核对：收款账户是本钱包自己的关联代币账户（ATA）地址",
                         headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF))
                     decoy != null -> InstructionView(title, head + tail, Risk.DANGER,
                         "交易为 ${decoy.owner} 创建了代币账户，但代币实际转入另一个账户！这是典型的替换收款人攻击。",
                         RecipientCheck(mint, program, dst), Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ 疑似替换收款人攻击：收款账户与交易中创建的账户不一致"))
                     remembered != null -> InstructionView(title, head + Field("收款钱包 ✓", label(remembered.owner), true) + tail,
-                        note = "已离线验证：之前核对过这个收款人（地址簿）",
+                        note = "已离线核对：与之前核对过的收款人 ATA 地址一致（地址簿）",
                         headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner)))
                     else -> InstructionView(title, head + tail, Risk.WARN,
                         "“到”是对方的代币账户，不是钱包地址。交易里没有能证明它属于谁的信息，请输入对方钱包地址核对（核对一次后会记住）。",
@@ -600,6 +639,17 @@ class Describer(
         CreatedAta(ix, ata, owner, mint, program, valid)
     }
 
+    /**
+     * Token accounts whose authority a SetAuthority instruction in this message changes; [ANY] when such an
+     * instruction names its account through a lookup table.
+     */
+    private fun reassignedAccounts(msg: Message): Set<String> = msg.instructions.mapNotNull { ix ->
+        val program = Base58.encode(msg.accountKeys[ix.programIdIndex])
+        if (program != Programs.TOKEN && program != Programs.TOKEN_2022) return@mapNotNull null
+        if (ix.data.firstOrNull()?.toInt() != 6) return@mapNotNull null
+        raw(msg, ix.accounts.getOrNull(0)) ?: ANY
+    }.toSet()
+
     /** Destination accounts of the token transfers (Transfer, TransferChecked) in the message. */
     private fun tokenDestinations(msg: Message): Set<String> = msg.instructions.mapNotNull { ix ->
         val program = Base58.encode(msg.accountKeys[ix.programIdIndex])
@@ -643,6 +693,8 @@ class Describer(
     }
 
     companion object {
+        /** Marker in the reassigned set: a SetAuthority whose account is in a lookup table (could be any). */
+        private const val ANY = "*"
         /** Number of leading and trailing base58 characters compared for look-alike addresses. */
         private const val EDGE = 3
 
@@ -676,6 +728,13 @@ object Programs {
     const val MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
     const val MEMO_V1 = "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo"
     const val STAKE = "Stake11111111111111111111111111111111111111"
+
+    /** Signature-verification precompiles: each signature they verify is charged like a transaction signature. */
+    val PRECOMPILES = setOf(
+        "Ed25519SigVerify111111111111111111111111111",
+        "KeccakSecp256k11111111111111111111111111111",
+        "Secp256r1SigVerify1111111111111111111111111",
+    )
 }
 
 object KnownTokens {

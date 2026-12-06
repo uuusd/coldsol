@@ -169,7 +169,9 @@ fun WalletScreen(wallet: Wallet, onBack: () -> Unit, onConnect: () -> Unit, onAc
                     Text(wallet.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Label("主指纹 ${wallet.fingerprint.toHex()}")
                     Label("${wallet.scheme.label} · ${if (wallet.pinOnly) "仅 PIN" else "指纹或 PIN"}")
-                    Label(if (wallet.strongBox) "StrongBox 安全芯片加密" else "Android Keystore (TEE) 加密")
+                    val protection = remember(wallet.id) { wallet.seedStore.protection() }
+                    if (protection.hardware) Label(protection.label)
+                    else Text(protection.label, color = DangerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

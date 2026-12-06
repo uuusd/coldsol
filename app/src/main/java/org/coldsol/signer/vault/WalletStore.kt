@@ -1,11 +1,19 @@
 package org.coldsol.signer.vault
 
 import android.content.Context
+import android.content.SharedPreferences
 import org.coldsol.signer.crypto.Fingerprint
 import org.coldsol.signer.crypto.hexToBytes
 import org.coldsol.signer.crypto.toHex
 import java.security.SecureRandom
 import javax.crypto.Cipher
+
+/** A settings write did not reach the disk: whatever depended on it is reported as failed, never as done. */
+class StorageException(message: String) : IllegalStateException(message)
+
+private fun SharedPreferences.Editor.commitOrThrow() {
+    if (!commit()) throw StorageException("数据未能写入本机存储（存储空间不足或出错），操作没有完成")
+}
 
 /** One imported seed. Only public data lives here; the seed itself stays encrypted in [seedStore]. */
 class Wallet(
@@ -72,34 +80,40 @@ class WalletStore(private val context: Context) {
     /** Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet. */
     fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, scheme: PathScheme, pinOnly: Boolean) {
         seedStore(id).save(pending, authenticatedCipher, seed)
-        val accounts = AccountDeriver.derive(seed, scheme)
-        prefs.edit()
-            .putString("$id.name", name)
-            .putString("$id.fp", Fingerprint.master(seed).toHex())
-            .putString("$id.scheme", scheme.name)
-            .putString("$id.pubkeys", accounts.joinToString(",") { it.publicKey.toHex() })
-            .putBoolean("$id.strongbox", pending.strongBox)
-            .putBoolean("$id.pin_only", pinOnly)
-            .putString(KEY_IDS, (ids() + id).joinToString(","))
-            .commit()
+        try {
+            val accounts = AccountDeriver.derive(seed, scheme)
+            prefs.edit()
+                .putString("$id.name", name)
+                .putString("$id.fp", Fingerprint.master(seed).toHex())
+                .putString("$id.scheme", scheme.name)
+                .putString("$id.pubkeys", accounts.joinToString(",") { it.publicKey.toHex() })
+                .putBoolean("$id.strongbox", pending.strongBox)
+                .putBoolean("$id.pin_only", pinOnly)
+                .putString(KEY_IDS, (ids() + id).joinToString(","))
+                .commitOrThrow()
+        } catch (e: StorageException) {
+            // The wallet is not recorded: remove its encrypted seed and key rather than leave them orphaned.
+            seedStore(id).wipe()
+            throw e
+        }
         cache = null
     }
 
-    fun rename(id: String, name: String) { prefs.edit().putString("$id.name", name).commit(); cache = null }
+    fun rename(id: String, name: String) { prefs.edit().putString("$id.name", name).commitOrThrow(); cache = null }
 
     /** Re-derives the public keys for a different path scheme. */
     fun changeScheme(wallet: Wallet, authenticatedCipher: Cipher, scheme: PathScheme) = withSeed(wallet, authenticatedCipher) { seed ->
         prefs.edit()
             .putString("${wallet.id}.scheme", scheme.name)
             .putString("${wallet.id}.pubkeys", AccountDeriver.derive(seed, scheme).joinToString(",") { it.publicKey.toHex() })
-            .commit()
+            .commitOrThrow()
         cache = null
     }
 
     /** Re-encrypts an already decrypted seed under a new key with different authentication rules. */
     fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
         wallet.seedStore.save(pending, authenticatedCipher, seed)
-        prefs.edit().putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly).commit()
+        prefs.edit().putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly).commitOrThrow()
         cache = null
     }
 
@@ -126,16 +140,17 @@ class WalletStore(private val context: Context) {
         prefs.edit()
             .putString("${wallet.id}.fp", fp.toHex())
             .putString("${wallet.id}.pubkeys", derived.joinToString(",") { it.publicKey.toHex() })
-            .commit()
+            .commitOrThrow()
         cache = null
         return ok
     }
 
     fun delete(wallet: Wallet) {
-        wallet.seedStore.wipe()
+        // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
         val edit = prefs.edit()
         prefs.all.keys.filter { it.startsWith("${wallet.id}.") }.forEach { edit.remove(it) }
-        edit.putString(KEY_IDS, (ids() - wallet.id).joinToString(",")).commit()
+        edit.putString(KEY_IDS, (ids() - wallet.id).joinToString(",")).commitOrThrow()
+        wallet.seedStore.wipe()
         cache = null
     }
 
@@ -171,6 +186,8 @@ class WalletStore(private val context: Context) {
                 .putBoolean("$id.pin_only", old.getBoolean("pin_only", false))
                 .putString(KEY_IDS, id)
                 .commit()
+                // Keep the old record for the next start rather than lose the only reference to the wallet.
+                .let { if (!it) return }
         }
         old.edit().clear().commit()
     }

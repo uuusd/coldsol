@@ -20,6 +20,9 @@ class Message(
     val totalAccounts: Int get() = accountKeys.size + lookups.sumOf { it.writable.size } + lookups.sumOf { it.readonly.size }
 
     companion object {
+        /** Solana's packet data size: the largest transaction the network accepts. */
+        const val MAX_TRANSACTION_BYTES = 1232
+
         fun parse(data: ByteArray): Message {
             val r = Reader(data)
             val first = r.u8()
@@ -51,6 +54,9 @@ class Message(
 
             val msg = Message(version, numRequired, roSigned, roUnsigned, keys, blockhash, instructions, lookups)
             require(numRequired in 1..keys.size) { "签名者数量无效" }
+            // A transaction (signature count, signatures, message) must fit in one 1232-byte packet.
+            require(1 + 64 * numRequired + data.size <= MAX_TRANSACTION_BYTES) { "交易超过 $MAX_TRANSACTION_BYTES 字节的大小上限" }
+            require(msg.totalAccounts <= 256) { "账户数量超过 256" }
             require(roSigned < numRequired) { "只读签名者数量无效" }
             require(roUnsigned <= keys.size - numRequired) { "只读账户数量无效" }
             for (ix in instructions) {
@@ -83,6 +89,8 @@ internal class Reader(private val data: ByteArray) {
             value = value or ((b and 0x7f) shl (7 * i))
             if (b and 0x80 == 0) {
                 if (i > 0 && b == 0) throw IllegalArgumentException("compact-u16 编码不规范")
+                // The third byte carries only bits 14–15.
+                if (i == 2 && b > 0x03) throw IllegalArgumentException("compact-u16 超出 16 位")
                 return value
             }
         }
