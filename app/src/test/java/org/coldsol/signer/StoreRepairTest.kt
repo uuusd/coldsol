@@ -261,4 +261,30 @@ class StoreRepairTest {
         StoreRepair.migrateLegacy(prefs, oldRecord(), "ids", journal)
         assertEquals("w0", prefs.map["ids"])
     }
+
+    /**
+     * BOTH-R2 (round 7): clearing the version 0.1 record fails during the delete and again at the first restart.
+     * The delete entry stays, so the migration keeps w0 out of the index; once the clear succeeds, the entry goes.
+     */
+    @Test fun legacyRecordClearFailureKeepsJournal() {
+        val d = FakeStorage()
+        d.files += "seed.enc"; d.keys += "w0"
+        val gen = Journal.generation(d.prefs, "ids")
+        Journal.add(d.journal, Journal.Entry(Journal.Op.DELETE, "w0", gen))   // index written without w0
+        val clears = ArrayDeque(listOf(false, false, true))                  // delete path, restart 1, restart 2
+        val legacy = object : RepairStorage by d {
+            override fun wipe(id: String) { if (id == "w0") { d.files -= "seed.enc"; d.keys -= "w0" } }
+            override fun finishDelete(id: String) = clears.removeFirst()
+        }
+        legacy.finishDelete("w0")                                             // the delete's own attempt failed
+        repeat(2) { restart ->
+            StoreRepair.migrateLegacy(d.prefs, oldRecord(), "ids", d.journal) // the old record is still on disk
+            assertEquals("", d.prefs.map["ids"])
+            StoreRepair.run(legacy, "ids")
+            assertTrue("seed.enc" !in d.files)
+            assertEquals(if (restart == 0) 1 else 0, Journal.entries(d.journal).size)
+        }
+        StoreRepair.migrateLegacy(d.prefs, FakePrefs(), "ids", d.journal)       // cleared at last: nothing to migrate
+        assertEquals("", d.prefs.map["ids"])
+    }
 }

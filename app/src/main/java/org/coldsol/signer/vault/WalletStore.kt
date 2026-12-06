@@ -164,10 +164,9 @@ class WalletStore(private val context: Context) {
             throw e
         }
         cache = null
-        // A leftover version 0.1 record would bring the legacy wallet back at the next start.
-        if (wallet.id == "w0") runCatching { context.getSharedPreferences("vault", Context.MODE_PRIVATE).edit().clear().commit() }
         wallet.seedStore.wipe()
-        Journal.remove(journal, entry)
+        // The journal entry stays until the delete is complete on disk; the next start retries what is left.
+        if (finishDelete(wallet.id)) Journal.remove(journal, entry)
     }
 
     /**
@@ -181,6 +180,10 @@ class WalletStore(private val context: Context) {
         }
     }
 
+    /** A leftover version 0.1 record would bring the legacy wallet back: it must be cleared on disk. */
+    private fun finishDelete(id: String): Boolean = id != "w0" ||
+        runCatching { context.getSharedPreferences("vault", Context.MODE_PRIVATE).edit().clear().commit() }.getOrDefault(false)
+
     /** See [StoreRepair]: runs before anything reads the wallet list. */
     private fun repair() {
         val dir = context.noBackupFilesDir
@@ -190,6 +193,7 @@ class WalletStore(private val context: Context) {
             override fun seedFiles() = dir.list()?.toList()
             override fun wipe(id: String) = (if (id == "w0") SeedStore.legacy(context) else SeedStore.forWallet(context, id)).wipe()
             override fun wipeTemp(name: String) = SeedStore.wipeFile(java.io.File(dir, name))
+            override fun finishDelete(id: String) = this@WalletStore.finishDelete(id)
         }
         if (StoreRepair.run(storage, KEY_IDS)) cache = null
     }

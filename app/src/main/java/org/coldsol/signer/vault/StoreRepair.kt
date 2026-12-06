@@ -90,6 +90,11 @@ interface RepairStorage {
     fun seedFiles(): List<String>?
     fun wipe(id: String)
     fun wipeTemp(name: String)
+    /**
+     * Whatever else must be gone before a delete counts as done; false when that write failed. For the legacy
+     * wallet: its version 0.1 record, which would otherwise bring it back at the next start.
+     */
+    fun finishDelete(id: String): Boolean = true
 }
 
 /**
@@ -123,7 +128,12 @@ object StoreRepair {
                 e.generation != generation -> Journal.remove(s.journal, e)
                 e.id in ids -> Journal.remove(s.journal, e)
                 keys.any { it.startsWith("${e.id}.") } -> {}  // inconsistent: leave it for a later start
-                else -> runCatching { s.wipe(e.id); wiped = true; Journal.remove(s.journal, e) }
+                else -> runCatching {
+                    s.wipe(e.id); wiped = true
+                    // Keep the entry until the delete is complete on disk: it is retried at the next start, and
+                    // while it exists the legacy migration will not bring the wallet back.
+                    if (s.finishDelete(e.id)) Journal.remove(s.journal, e)
+                }
             }
         }
         wiped
