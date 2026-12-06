@@ -107,6 +107,27 @@ interface RepairStorage {
  * is missing are not touched either (the list skips them).
  */
 object StoreRepair {
+    enum class Verdict {
+        /** Same index, id absent and nothing of it left: the delete committed / the create never did. */
+        ABSENT,
+        /** Same index, id listed: the create committed / the delete never did. */
+        PRESENT,
+        /** Started against another index generation: whether it committed cannot be known (the seed is kept). */
+        STALE,
+        /** No or incomplete index, or settings of the id still present: decide nothing now. */
+        UNKNOWN,
+    }
+
+    /** The one test of "did this operation commit", used by the repair and by the legacy migration alike. */
+    fun verdict(prefs: SharedPreferences, idsKey: String, e: Journal.Entry): Verdict {
+        val generation = prefs.getString(Journal.GENERATION, null)
+        if (generation == null || !prefs.contains(idsKey)) return Verdict.UNKNOWN
+        if (e.generation != generation) return Verdict.STALE
+        if (e.id in prefs.getString(idsKey, "")!!.split(",")) return Verdict.PRESENT
+        if (prefs.all.keys.any { it.startsWith("${e.id}.") }) return Verdict.UNKNOWN
+        return Verdict.ABSENT
+    }
+
     val SEED_FILE = Regex("seed-([0-9a-f]{8})\\.enc(\\.tmp)?")
 
     /** Runs the repair; no failure escapes, so the wallet list always opens. Returns true when anything was wiped. */
@@ -114,21 +135,13 @@ object StoreRepair {
         val files = s.seedFiles() ?: return false
         // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
         files.filter { it.endsWith(".tmp") && SEED_FILE.matches(it) }.forEach { runCatching { s.wipeTemp(it) } }
-        val entries = Journal.entries(s.journal)
-        if (entries.isEmpty()) return false
-        val generation = s.prefs.getString(Journal.GENERATION, null)
-        // No index (or no generation): an unreadable or damaged settings file looks exactly like this. Wipe nothing.
-        if (generation == null || !s.prefs.contains(idsKey)) return false
-        val ids = s.prefs.getString(idsKey, "")!!.split(",").filter { it.isNotEmpty() }.toSet()
-        val keys = s.prefs.all.keys
         var wiped = false
-        for (e in entries) {
-            when {
-                // Started against another index: whether it committed cannot be known. Keep the seed.
-                e.generation != generation -> Journal.remove(s.journal, e)
-                e.id in ids -> Journal.remove(s.journal, e)
-                keys.any { it.startsWith("${e.id}.") } -> {}  // inconsistent: leave it for a later start
-                else -> runCatching {
+        for (e in Journal.entries(s.journal)) {
+            when (verdict(s.prefs, idsKey, e)) {
+                Verdict.STALE, Verdict.PRESENT -> Journal.remove(s.journal, e)
+                // An unreadable or damaged settings file looks exactly like this: wipe nothing, keep the entry.
+                Verdict.UNKNOWN -> {}
+                Verdict.ABSENT -> runCatching {
                     s.wipe(e.id); wiped = true
                     // Keep the entry until the delete is complete on disk: it is retried at the next start, and
                     // while it exists the legacy migration will not bring the wallet back.
@@ -146,13 +159,11 @@ object StoreRepair {
     fun migrateLegacy(prefs: SharedPreferences, old: SharedPreferences, idsKey: String, journal: SharedPreferences) {
         val fp = old.getString("fp", null) ?: return
         val id = "w0"
-        // The legacy wallet was being deleted (against this very index) when the old record survived: do not bring
-        // it back. The repair that runs next finishes the delete.
-        val generation = prefs.getString(Journal.GENERATION, null)
-        if (Journal.entries(journal).any { it.op == Journal.Op.DELETE && it.id == id && it.generation == generation }) {
-            old.edit().clear().commit()
-            return
-        }
+        // A pending delete of the legacy wallet decides with the same test as the repair: committed → do not bring
+        // it back (the repair finishes the delete); cannot tell → change nothing, keep the old record and the entry.
+        val deletes = Journal.entries(journal).filter { it.op == Journal.Op.DELETE && it.id == id }.map { verdict(prefs, idsKey, it) }
+        if (Verdict.ABSENT in deletes) { old.edit().clear().commit(); return }
+        if (Verdict.UNKNOWN in deletes) return
         fun migrated() = id in prefs.getString(idsKey, "")!!.split(",") &&
             prefs.getBoolean("$id.legacy", false) && prefs.getString("$id.fp", null) == fp
         if (!migrated()) {

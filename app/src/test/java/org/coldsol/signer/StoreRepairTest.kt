@@ -257,6 +257,7 @@ class StoreRepairTest {
     /** A DELETE entry of another index generation does not stop the migration (the seed stays reachable). */
     @Test fun staleLegacyDeleteDoesNotBlockMigration() {
         val prefs = FakePrefs(); val journal = FakePrefs()
+        Journal.generation(prefs, "ids")                              // a current, empty index of a new generation
         Journal.add(journal, Journal.Entry(Journal.Op.DELETE, "w0", "old-generation"))
         StoreRepair.migrateLegacy(prefs, oldRecord(), "ids", journal)
         assertEquals("w0", prefs.map["ids"])
@@ -286,5 +287,39 @@ class StoreRepairTest {
         }
         StoreRepair.migrateLegacy(d.prefs, FakePrefs(), "ids", d.journal)       // cleared at last: nothing to migrate
         assertEquals("", d.prefs.map["ids"])
+    }
+
+    /**
+     * Round 8: the index has a generation but no "ids" field while a w0 delete is pending. Neither the migration nor
+     * the repair can tell whether the delete committed: the old record, the entry and the seed all stay.
+     */
+    @Test fun incompleteIndexKeepsLegacyRecordAndSeed() {
+        val d = FakeStorage()
+        d.files += "seed.enc"; d.keys += "w0"
+        val gen = Journal.generation(d.prefs, "ids")
+        Journal.add(d.journal, Journal.Entry(Journal.Op.DELETE, "w0", gen))
+        d.prefs.map.remove("ids")                                             // incomplete index
+        val old = oldRecord()
+        StoreRepair.migrateLegacy(d.prefs, old, "ids", d.journal)
+        assertEquals("73c5da0a", old.map["fp"])
+        assertTrue("ids" !in d.prefs.map)
+        val legacy = object : RepairStorage by d { override fun wipe(id: String) = fail("wiped") }
+        assertTrue(!StoreRepair.run(legacy, "ids"))
+        assertEquals(1, Journal.entries(d.journal).size)
+        assertTrue("seed.enc" in d.files)
+    }
+
+    /** The shared verdict, case by case. */
+    @Test fun verdicts() {
+        val d = device()
+        val gen = d.prefs.map[Journal.GENERATION] as String
+        fun v(id: String, g: String = gen) = StoreRepair.verdict(d.prefs, "ids", Journal.Entry(Journal.Op.DELETE, id, g))
+        assertEquals(StoreRepair.Verdict.PRESENT, v("aaaaaaaa"))
+        assertEquals(StoreRepair.Verdict.ABSENT, v("bbbbbbbb"))
+        assertEquals(StoreRepair.Verdict.STALE, v("bbbbbbbb", "other"))
+        d.prefs.map["bbbbbbbb.fp"] = "00"
+        assertEquals(StoreRepair.Verdict.UNKNOWN, v("bbbbbbbb"))
+        d.prefs.map.remove("ids")
+        assertEquals(StoreRepair.Verdict.UNKNOWN, v("aaaaaaaa"))
     }
 }
