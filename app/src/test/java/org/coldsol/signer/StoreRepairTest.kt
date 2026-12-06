@@ -2,6 +2,7 @@ package org.coldsol.signer
 
 import android.content.SharedPreferences
 import org.coldsol.signer.vault.StorageException
+import org.coldsol.signer.vault.Journal
 import org.coldsol.signer.vault.RepairStorage
 import org.coldsol.signer.vault.StoreRepair
 import org.coldsol.signer.vault.commitOrRestore
@@ -55,131 +56,124 @@ class StoreRepairTest {
         assertEquals("新", p.map["aaaaaaaa.name"])
     }
 
-    @Test fun repairPlan() {
-        // aaaaaaaa fine; bbbbbbbb indexed but seed gone; cccccccc seed/key left by an interrupted create or delete.
-        val plan = StoreRepair.plan(listOf("aaaaaaaa", "bbbbbbbb"), setOf("aaaaaaaa"), setOf("aaaaaaaa", "bbbbbbbb", "cccccccc"))
-        assertEquals(setOf("bbbbbbbb"), plan.dropRecords)
-        assertEquals(setOf("bbbbbbbb", "cccccccc"), plan.wipeIds)
-        val clean = StoreRepair.plan(listOf("aaaaaaaa"), setOf("aaaaaaaa"), setOf("aaaaaaaa"))
-        assertTrue(clean.dropRecords.isEmpty() && clean.wipeIds.isEmpty())
-    }
-
-    @Test fun legacyNamesNeverMatch() {
-        assertTrue(StoreRepair.SEED_FILE.matches("seed-0123abcd.enc"))
-        assertTrue(StoreRepair.SEED_FILE.matches("seed-0123abcd.enc.tmp"))
-        assertTrue(!StoreRepair.SEED_FILE.matches("seed.enc"))
-        assertTrue(StoreRepair.KEY_ALIAS.matches("coldsol-0123abcd-key-1"))
-        assertTrue(!StoreRepair.KEY_ALIAS.matches("coldsol-seed-key-0"))
-        assertEquals(setOf("0123abcd"), StoreRepair.idsInSettings(setOf("ids", "0123abcd.name", "w0.name", "w0.legacy")))
-        // The legacy wallet "w0" is dropped when its seed is gone, but its legacy file is never wiped by id.
-        assertEquals(setOf("w0"), StoreRepair.plan(listOf("w0"), emptySet(), emptySet()).dropRecords)
-        assertTrue(StoreRepair.plan(listOf("w0"), emptySet(), emptySet()).wipeIds.isEmpty())
-    }
-
-    /** A device: seed files and key aliases by id; wiping removes them; any step can be made to throw. */
-    private class FakeStorage(override val prefs: FakePrefs) : RepairStorage {
+    /** A device: seed files and key aliases by id; wiping removes both. */
+    private class FakeStorage : RepairStorage {
+        override val prefs = FakePrefs()
+        override val journal = FakePrefs()
         val files = mutableSetOf<String>()
-        val aliases = mutableSetOf<String>()
+        val keys = mutableSetOf<String>()
         var tmpThrows = false
-        var legacyFile = false
-        var legacyUnmigrated = false
-        override fun seedFiles() = files.toList()
-        override fun keyAliases() = aliases.toList()
-        override fun hasSeed(id: String) = "seed-$id.enc" in files || (id == "w0" && legacyFile)
-        override fun wipe(id: String) { files.removeAll { it.startsWith("seed-$id.") }; aliases.removeAll { it.startsWith("coldsol-$id-") } }
+        var unreadable = false
+        override fun seedFiles() = if (unreadable) null else files.toList()
+        override fun wipe(id: String) { files.removeAll { it.startsWith("seed-$id.") }; keys.remove(id) }
         override fun wipeTemp(name: String) { if (tmpThrows) throw java.io.IOException("disk"); files -= name }
-        override fun legacyPresent() = legacyFile
-        override fun legacyUnmigrated() = legacyUnmigrated
-        override fun wipeLegacy() { legacyFile = false }
-        fun addWallet(id: String) { files += "seed-$id.enc"; aliases += "coldsol-$id-key-0" }
+        fun addSeed(id: String) { files += "seed-$id.enc"; keys += id }
+        fun index(vararg ids: String) { prefs.map["ids"] = ids.joinToString(","); ids.forEach { prefs.map["$it.name"] = "x" } }
+        fun journal(vararg ids: String) { journal.map["pending"] = ids.toMutableSet() }
     }
 
-    private fun device(): FakeStorage {
-        val d = FakeStorage(FakePrefs())
-        d.addWallet("aaaaaaaa"); d.prefs.map["ids"] = "aaaaaaaa"; d.prefs.map["aaaaaaaa.name"] = "钱包 1"
-        return d
-    }
+    private fun device() = FakeStorage().apply { addSeed("aaaaaaaa"); index("aaaaaaaa") }
 
-    /** Process killed after a create wrote the seed but before the index: the seed and key are wiped. */
+    /** Killed after a create wrote the seed but before the index: journalled, so wiped. */
     @Test fun interruptedCreateIsWiped() {
-        val d = device(); d.addWallet("bbbbbbbb"); d.prefs.map["bbbbbbbb.name"] = "x"
+        val d = device(); d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb")
         assertTrue(StoreRepair.run(d, "ids"))
-        assertEquals(setOf("seed-aaaaaaaa.enc"), d.files)
-        assertEquals(setOf("coldsol-aaaaaaaa-key-0"), d.aliases)
-        assertEquals(setOf("ids", "aaaaaaaa.name"), d.prefs.map.keys)
+        assertTrue("seed-bbbbbbbb.enc" !in d.files && "bbbbbbbb" !in d.keys)
+        assertTrue(Journal.pending(d.journal).isEmpty())
+        assertTrue("seed-aaaaaaaa.enc" in d.files)
     }
 
-    /** Process killed after a delete removed the index but before wiping: the next start finishes the delete. */
+    /** Killed after a delete removed the index entry but before wiping: finished at the next start. */
     @Test fun interruptedDeleteIsFinished() {
-        val d = device(); d.addWallet("bbbbbbbb")
+        val d = device(); d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb")
         StoreRepair.run(d, "ids")
-        assertTrue("seed-bbbbbbbb.enc" !in d.files && "coldsol-bbbbbbbb-key-0" !in d.aliases)
+        assertTrue("seed-bbbbbbbb.enc" !in d.files)
     }
 
-    /** A record whose seed is gone is dropped; the wallet that is fine stays. */
-    @Test fun danglingRecordIsDropped() {
-        val d = device(); d.prefs.map["ids"] = "aaaaaaaa,cccccccc"; d.prefs.map["cccccccc.name"] = "y"
-        StoreRepair.run(d, "ids")
-        assertEquals("aaaaaaaa", d.prefs.map["ids"])
-        assertTrue("cccccccc.name" !in d.prefs.map)
-    }
-
-    /** The index write fails: nothing is wiped, memory is as before, and the next start retries. */
-    @Test fun failedRepairWriteWipesNothing() {
-        val d = device(); d.addWallet("bbbbbbbb"); d.prefs.map["ids"] = "aaaaaaaa,cccccccc"
-        val before = HashMap(d.prefs.map)
-        d.prefs.failCommits = 1
+    /** A seed nobody journalled is never wiped, whatever the index says. */
+    @Test fun unjournalledSeedIsKept() {
+        val d = device(); d.addSeed("bbbbbbbb")
         assertTrue(!StoreRepair.run(d, "ids"))
-        assertEquals(before, d.prefs.map)
+        assertTrue("seed-bbbbbbbb.enc" in d.files && "bbbbbbbb" in d.keys)
+    }
+
+    /** BOTH-R2 (round 4): an index that reads as empty (damaged / unreadable settings) wipes nothing. */
+    @Test fun missingIndexWipesNothing() {
+        val d = FakeStorage(); d.addSeed("aaaaaaaa"); d.addSeed("bbbbbbbb"); d.journal("aaaaaaaa", "bbbbbbbb")
+        assertTrue(!StoreRepair.run(d, "ids"))
+        assertEquals(2, d.keys.size)
+    }
+
+    /** A journalled id that is still indexed (create finished, delete never started) is kept and un-journalled. */
+    @Test fun indexedJournalEntryIsKept() {
+        val d = device(); d.journal("aaaaaaaa")
+        assertTrue(!StoreRepair.run(d, "ids"))
+        assertTrue("seed-aaaaaaaa.enc" in d.files)
+        assertTrue(Journal.pending(d.journal).isEmpty())
+    }
+
+    /** Settings for the id still exist although the index lacks it: inconsistent, so left alone. */
+    @Test fun inconsistentEntryIsLeftAlone() {
+        val d = device(); d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb"); d.prefs.map["bbbbbbbb.fp"] = "00"
+        StoreRepair.run(d, "ids")
         assertTrue("seed-bbbbbbbb.enc" in d.files)
-        assertTrue(StoreRepair.run(d, "ids"))
-        assertTrue("seed-bbbbbbbb.enc" !in d.files)
     }
 
-    /** A temp file that cannot be wiped does not stop the repair (or the wallet list from opening). */
-    @Test fun tempCleanupFailureIsHarmless() {
-        val d = device(); d.files += "seed-aaaaaaaa.enc.tmp"; d.addWallet("bbbbbbbb"); d.tmpThrows = true
-        assertTrue(StoreRepair.run(d, "ids"))
-        assertTrue("seed-bbbbbbbb.enc" !in d.files)
-        assertEquals("aaaaaaaa", d.prefs.map["ids"])
-    }
-
-    /** Unreadable storage: nothing at all is changed. */
-    @Test fun unreadableStorageChangesNothing() {
-        val d = object : RepairStorage by device() { override fun seedFiles(): List<String>? = null; override fun wipe(id: String) = fail("wiped") }
-        assertTrue(!StoreRepair.run(d, "ids"))
-    }
-
-    /** Legacy wallet deleted but the process died before its seed was wiped: finished at the next start. */
-    @Test fun interruptedLegacyDeleteIsFinished() {
-        val d = device(); d.legacyFile = true
+    /** A record whose seed file is missing is not deleted by the repair. */
+    @Test fun danglingRecordIsKept() {
+        val d = device(); d.index("aaaaaaaa", "cccccccc")
         StoreRepair.run(d, "ids")
-        assertTrue(!d.legacyFile)
+        assertEquals("aaaaaaaa,cccccccc", d.prefs.map["ids"])
     }
 
-    /** The legacy seed is never wiped while a record or the unmigrated old record still uses it. */
-    @Test fun legacySeedInUseIsKept() {
-        val inUse = device(); inUse.legacyFile = true
-        inUse.prefs.map["ids"] = "aaaaaaaa,w0"; inUse.prefs.map["w0.legacy"] = true
-        StoreRepair.run(inUse, "ids")
-        assertTrue(inUse.legacyFile)
-        assertEquals("aaaaaaaa,w0", inUse.prefs.map["ids"])
-        val pending = device(); pending.legacyFile = true; pending.legacyUnmigrated = true
-        StoreRepair.run(pending, "ids")
-        assertTrue(pending.legacyFile)
+    /** A temp file that cannot be wiped, or unreadable storage, never stops the repair from returning. */
+    @Test fun failuresAreHarmless() {
+        val d = device(); d.files += "seed-aaaaaaaa.enc.tmp"; d.tmpThrows = true; d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb")
+        assertTrue(StoreRepair.run(d, "ids"))
+        assertTrue("seed-bbbbbbbb.enc" !in d.files)
+        val u = device(); u.addSeed("bbbbbbbb"); u.journal("bbbbbbbb"); u.unreadable = true
+        assertTrue(!StoreRepair.run(u, "ids"))
+        assertTrue("seed-bbbbbbbb.enc" in u.files)
     }
+
+    /** The journal entry must be on disk before an operation starts. */
+    @Test fun journalWriteFailureThrows() {
+        val j = FakePrefs(1)
+        try { Journal.add(j, "aaaaaaaa"); fail("no exception") } catch (_: StorageException) {}
+        assertTrue(Journal.pending(j).isEmpty())
+    }
+
+    private fun oldRecord() = FakePrefs().apply { map["fp"] = "73c5da0a"; map["pubkeys"] = "00" }
 
     /** A failed migration write keeps the old record and leaves no half-migrated index in memory. */
     @Test fun failedMigrationKeepsOldRecord() {
-        val prefs = FakePrefs(); val old = FakePrefs()
-        old.map["fp"] = "73c5da0a"; old.map["pubkeys"] = "00"
-        prefs.failCommits = 1
+        val prefs = FakePrefs(1); val old = oldRecord()
         StoreRepair.migrateLegacy(prefs, old, "ids")
         assertTrue(prefs.map.isEmpty())
         assertEquals("73c5da0a", old.map["fp"])
         StoreRepair.migrateLegacy(prefs, old, "ids")
         assertEquals("w0", prefs.map["ids"])
-        assertEquals(true, prefs.map["w0.legacy"])
         assertTrue(old.map.isEmpty())
+    }
+
+    /** BOTH-R2 (round 4): a non-empty index without the legacy wallet gets it added; the old record is cleared only then. */
+    @Test fun migrationAddsToExistingIndex() {
+        val prefs = FakePrefs(); prefs.map["ids"] = "aaaaaaaa"; prefs.map["aaaaaaaa.name"] = "x"
+        val old = oldRecord()
+        StoreRepair.migrateLegacy(prefs, old, "ids")
+        assertEquals("w0,aaaaaaaa", prefs.map["ids"])
+        assertEquals("73c5da0a", prefs.map["w0.fp"])
+        assertTrue(old.map.isEmpty())
+    }
+
+    /** Already migrated (old record left by a failed clear): the index is not rewritten, the old record goes. */
+    @Test fun migrationIsIdempotent() {
+        val prefs = FakePrefs(); val old = oldRecord()
+        StoreRepair.migrateLegacy(prefs, old, "ids")
+        val after = HashMap(prefs.map)
+        val again = oldRecord()
+        StoreRepair.migrateLegacy(prefs, again, "ids")
+        assertEquals(after, prefs.map)
+        assertTrue(again.map.isEmpty())
     }
 }

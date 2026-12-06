@@ -176,10 +176,6 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
             }
         }
 
-        fun aliases(): List<String> = runCatching {
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().toList()
-        }.getOrDefault(emptyList())
-
         fun forWallet(context: Context, id: String) = SeedStore(context, "seed-$id.enc", "coldsol-$id-key")
     }
 }

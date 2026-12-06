@@ -550,7 +550,7 @@ class Describer(
             if (at !in 0 until here) return false
             return msg.instructions.subList(at + 1, here).all { between ->
                 val id = between.programIdIndex
-                id < msg.accountKeys.size && Base58.encode(msg.accountKeys[id]) in CANNOT_REASSIGN
+                id < msg.accountKeys.size && cannotReassign(Base58.encode(msg.accountKeys[id]), between.data)
             }
         }
         val classic = program == Programs.TOKEN
@@ -809,10 +809,17 @@ private fun ByteArray.toHexShort(): String {
     return if (hex.length > 160) hex.take(160) + "…（共 $size 字节）" else hex.ifEmpty { "(空)" }
 }
 
-/** Programs that cannot change a token account's owner (SetAuthority at top level is caught separately). */
-private val CANNOT_REASSIGN = setOf(
-    Programs.SYSTEM, Programs.COMPUTE_BUDGET, Programs.TOKEN, Programs.TOKEN_2022, Programs.ASSOCIATED_TOKEN,
-    Programs.MEMO, Programs.MEMO_V1, Programs.STAKE,
-) + Programs.PRECOMPILES
+/**
+ * Instructions that run no code outside these programs and cannot change a classic token account's owner
+ * (SetAuthority at top level is caught separately). Token-2022 is excluded: its transfers can invoke a Transfer
+ * Hook program with extra accounts. Of the ATA program only Create / CreateIdempotent qualify: RecoverNested
+ * transfers tokens (and so, for Token-2022 mints, can invoke a hook too).
+ */
+private fun cannotReassign(program: String, data: ByteArray): Boolean = when (program) {
+    Programs.SYSTEM, Programs.COMPUTE_BUDGET, Programs.TOKEN, Programs.MEMO, Programs.MEMO_V1, Programs.STAKE -> true
+    Programs.ASSOCIATED_TOKEN -> data.isEmpty() || data[0].toInt() == 0 || data[0].toInt() == 1
+    in Programs.PRECOMPILES -> true
+    else -> false
+}
 
 private const val ADDRESS_MATCH_ONLY = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者"

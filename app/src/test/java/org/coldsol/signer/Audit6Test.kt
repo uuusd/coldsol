@@ -193,4 +193,23 @@ class Audit6Test {
             .ix(Programs.TOKEN_2022, listOf(tokenAccount, usdc, ata22(me), me), transferChecked))
         assertTrue(proven.instructions.flatMap { it.fields }.any { it.label == "收款钱包 ✓" })
     }
+
+    /** SOL-R1 (round 4): a Token-2022 instruction (transfer hook) or ATA RecoverNested in between voids the proof. */
+    @Test fun token2022OrRecoverNestedBetweenVoidsProof() {
+        val t22 = Base58.decode(Programs.TOKEN_2022)
+        fun withBetween(program: String, accounts: List<ByteArray>, data: ByteArray) =
+            describe(TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet), tokenAccount), readonlyUnsigned = listOf(friendWallet, usdc, system, token, ataProg, t22, Base58.decode(Programs.MEMO)))
+                .ix(Programs.ASSOCIATED_TOKEN, listOf(me, ata(friendWallet), friendWallet, usdc, system, token), byteArrayOf(1))
+                .ix(program, accounts, data)
+                .ix(Programs.TOKEN, listOf(ata(me), usdc, ata(friendWallet), me), transferChecked))
+        val hook = withBetween(Programs.TOKEN_2022, listOf(tokenAccount, usdc, tokenAccount, me), transferChecked)
+        assertEquals(RecipientStatus.UNKNOWN, hook.headlines.last().status)
+        assertTrue(hook.verifiedAtas.isEmpty())
+        val recover = withBetween(Programs.ASSOCIATED_TOKEN, listOf(me), byteArrayOf(2))
+        assertEquals(RecipientStatus.UNKNOWN, recover.headlines.last().status)
+        // A plain classic-token instruction in between keeps the proof.
+        val memo = withBetween(Programs.MEMO, listOf(me), "hi".toByteArray())
+        assertEquals(RecipientStatus.PROVEN, memo.headlines.single().status)
+        assertTrue(memo.verifiedAtas.isNotEmpty())
+    }
 }

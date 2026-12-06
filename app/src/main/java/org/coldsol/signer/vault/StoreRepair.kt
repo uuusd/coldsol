@@ -30,100 +30,89 @@ private fun SharedPreferences.Editor.putValue(key: String, v: Any?) {
     }
 }
 
+/**
+ * Wallets being created or deleted, kept in their own preferences file. A seed or key is only ever wiped
+ * automatically when this journal names it: an index that reads as empty or damaged never causes a wipe.
+ */
+object Journal {
+    private const val KEY = "pending"
+
+    fun pending(journal: SharedPreferences): Set<String> = journal.getStringSet(KEY, emptySet())!!.toSet()
+
+    /** Throws [StorageException] when the entry is not on disk: the operation must not start then. */
+    fun add(journal: SharedPreferences, id: String) = journal.commitOrRestore { putStringSet(KEY, pending(journal) + id) }
+
+    /** Best effort: a stale entry only makes the next start check that wallet again. */
+    fun remove(journal: SharedPreferences, id: String) { runCatching { journal.commitOrRestore { putStringSet(KEY, pending(journal) - id) } } }
+}
+
 /** What start-up repair needs from the device, so the repair itself can be tested without one. */
 interface RepairStorage {
     val prefs: SharedPreferences
+    val journal: SharedPreferences
     /** File names in the seed directory, or null when it cannot be read (then nothing is changed). */
     fun seedFiles(): List<String>?
-    fun keyAliases(): List<String>
-    fun hasSeed(id: String): Boolean
     fun wipe(id: String)
     fun wipeTemp(name: String)
-    /** The single-wallet seed file or key of version 0.1 still exists. */
-    fun legacyPresent(): Boolean = false
-    /** Version 0.1's record has not been migrated yet: its seed is still in use. */
-    fun legacyUnmigrated(): Boolean = false
-    fun wipeLegacy() {}
 }
 
 /**
- * Start-up repair of the wallet index against the seed files and Keystore keys. Creating writes the seed before the
- * index and deleting removes the index before the seed, so an interrupted operation leaves either a record whose
- * seed is gone (unusable: dropped) or a seed, key or setting no record points to (wiped).
+ * Start-up repair. Creating journals the id, writes the seed, then the index; deleting journals the id, removes the
+ * index entry, then wipes. A journalled id that is not in the index is therefore an interrupted create or delete,
+ * and only such an id is wiped. Records whose seed is missing are not touched (the list just skips them), and seeds
+ * nobody journalled are left alone: no automatic step destroys data on the strength of something not being found.
  */
 object StoreRepair {
-    /** Ids written by [WalletStore.newId]: 8 lowercase hex digits. Legacy names never match. */
-    val ID = Regex("[0-9a-f]{8}")
     val SEED_FILE = Regex("seed-([0-9a-f]{8})\\.enc(\\.tmp)?")
-    val KEY_ALIAS = Regex("coldsol-([0-9a-f]{8})-key-[0-9]+")
 
-    class Plan(val dropRecords: Set<String>, val wipeIds: Set<String>)
-
-    /**
-     * [indexed] ids in the index, [withSeed] those of them whose seed file exists, [stored] ids found in seed file
-     * names, key aliases and setting keys.
-     */
-    fun plan(indexed: List<String>, withSeed: Set<String>, stored: Set<String>): Plan {
-        val drop = indexed.filter { it !in withSeed }.toSet()
-        return Plan(drop, (stored - indexed.toSet()) + drop.filter { ID.matches(it) })
-    }
-
-    /** Ids named by setting keys ("<id>.name" and so on). */
-    fun idsInSettings(keys: Set<String>): Set<String> =
-        keys.mapNotNull { k -> k.substringBefore('.', "").takeIf { ID.matches(it) } }.toSet()
-
-    /**
-     * Runs the repair. Every step is retried at the next start if it fails, and no failure escapes: the wallet list
-     * must open even when the storage misbehaves. Returns true when the index changed.
-     */
+    /** Runs the repair; no failure escapes, so the wallet list always opens. Returns true when anything was wiped. */
     fun run(s: RepairStorage, idsKey: String): Boolean = runCatching {
         val files = s.seedFiles() ?: return false
         // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
         files.filter { it.endsWith(".tmp") && SEED_FILE.matches(it) }.forEach { runCatching { s.wipeTemp(it) } }
-        fun indexed() = s.prefs.getString(idsKey, "")!!.split(",").filter { it.isNotEmpty() }
-        val ids = indexed()
-        val stored = files.mapNotNull { SEED_FILE.matchEntire(it)?.groupValues?.get(1) }.toSet() +
-            runCatching { s.keyAliases() }.getOrDefault(emptyList()).mapNotNull { KEY_ALIAS.matchEntire(it)?.groupValues?.get(1) } +
-            idsInSettings(s.prefs.all.keys)
-        val plan = plan(ids, ids.filter { s.hasSeed(it) }.toSet(), stored)
-        var changed = false
-        if (plan.dropRecords.isNotEmpty() || plan.wipeIds.isNotEmpty()) {
-            val clear = s.prefs.all.keys.filter { k -> (plan.dropRecords + plan.wipeIds).any { k.startsWith("$it.") } }
-            // Index first, as in delete(): a crash after this leaves only orphans, which the next start wipes.
-            s.prefs.commitOrRestore { clear.forEach { remove(it) }; putString(idsKey, (ids - plan.dropRecords).joinToString(",")) }
-            changed = true
-            plan.wipeIds.forEach { runCatching { s.wipe(it) } }
+        val pending = Journal.pending(s.journal)
+        if (pending.isEmpty()) return false
+        // No index at all: an unreadable or damaged settings file looks exactly like this. Wipe nothing.
+        if (!s.prefs.contains(idsKey)) return false
+        val ids = s.prefs.getString(idsKey, "")!!.split(",").filter { it.isNotEmpty() }.toSet()
+        val keys = s.prefs.all.keys
+        var wiped = false
+        for (id in pending) {
+            when {
+                id in ids -> Journal.remove(s.journal, id)  // finished create, or a delete that never got going
+                keys.any { it.startsWith("$id.") } -> {}   // inconsistent: leave it for a later start
+                else -> runCatching { s.wipe(id); wiped = true; Journal.remove(s.journal, id) }
+            }
         }
-        // Version 0.1's seed is used by a "<id>.legacy" record or by the unmigrated old record; otherwise it is the
-        // remains of an interrupted delete.
-        if (s.legacyPresent() && !s.legacyUnmigrated() && indexed().none { s.prefs.getBoolean("$it.legacy", false) })
-            runCatching { s.wipeLegacy() }
-        changed
+        wiped
     }.getOrDefault(false)
 
     /**
-     * Version 0.1 kept a single wallet in the "vault" preferences with "seed.enc". Register it as the first wallet;
-     * the old record is cleared only once the new one is on disk, so a failed write is retried at the next start.
+     * Version 0.1 kept a single wallet in the "vault" preferences with "seed.enc". It becomes wallet "w0" (its seed
+     * stays where it is). The old record is cleared only after the index is read back and holds that same wallet.
      */
     fun migrateLegacy(prefs: SharedPreferences, old: SharedPreferences, idsKey: String) {
         val fp = old.getString("fp", null) ?: return
-        if (prefs.getString(idsKey, "").isNullOrEmpty()) {
-            val id = "w0"
+        val id = "w0"
+        fun migrated() = id in prefs.getString(idsKey, "")!!.split(",") &&
+            prefs.getBoolean("$id.legacy", false) && prefs.getString("$id.fp", null) == fp
+        if (!migrated()) {
+            val ids = prefs.getString(idsKey, "")!!.split(",").filter { it.isNotEmpty() && it != id }
             try {
                 prefs.commitOrRestore {
                     putBoolean("$id.legacy", true)
-                    putString("$id.name", "钱包 1")
+                    putString("$id.name", prefs.getString("$id.name", null) ?: "钱包 1")
                     putString("$id.fp", fp)
                     putString("$id.scheme", old.getString("scheme", PathScheme.BIP44_CHANGE.name))
                     putString("$id.pubkeys", old.getString("pubkeys", ""))
                     putBoolean("$id.strongbox", old.getBoolean("strongbox", false))
                     putBoolean("$id.pin_only", old.getBoolean("pin_only", false))
-                    putString(idsKey, id)
+                    putString(idsKey, (listOf(id) + ids).joinToString(","))
                 }
             } catch (_: StorageException) {
                 return  // keep the old record: it is the only reference to the wallet
             }
         }
-        old.edit().clear().commit()
+        if (migrated()) old.edit().clear().commit()
     }
 }
