@@ -811,12 +811,18 @@ private fun ByteArray.toHexShort(): String {
 
 /**
  * Instructions that run no code outside these programs and cannot change a classic token account's owner
- * (SetAuthority at top level is caught separately). Token-2022 is excluded: its transfers can invoke a Transfer
+ * (SetAuthority at top level is caught separately; classic Token is judged per instruction). Token-2022 is excluded: its transfers can invoke a Transfer
  * Hook program with extra accounts. Of the ATA program only Create / CreateIdempotent qualify: RecoverNested
  * transfers tokens (and so, for Token-2022 mints, can invoke a hook too).
  */
+/** SPL Token instructions 0–24 (InitializeMint … UiAmountToAmount) except 6 = SetAuthority. */
+private val CLASSIC_TOKEN_SAFE = (0..24).toSet() - 6
+
 private fun cannotReassign(program: String, data: ByteArray): Boolean = when (program) {
-    Programs.SYSTEM, Programs.COMPUTE_BUDGET, Programs.TOKEN, Programs.MEMO, Programs.MEMO_V1, Programs.STAKE -> true
+    Programs.SYSTEM, Programs.COMPUTE_BUDGET, Programs.MEMO, Programs.MEMO_V1, Programs.STAKE -> true
+    // Only the original SPL Token instructions other than SetAuthority. The mainnet program (P-Token) adds more,
+    // among them Batch (255), which can run SetAuthority inside it: anything unlisted voids the proof.
+    Programs.TOKEN -> data.isNotEmpty() && data[0].toInt() and 0xff in CLASSIC_TOKEN_SAFE
     Programs.ASSOCIATED_TOKEN -> data.isEmpty() || data[0].toInt() == 0 || data[0].toInt() == 1
     in Programs.PRECOMPILES -> true
     else -> false

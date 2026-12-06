@@ -207,7 +207,16 @@ class Audit6Test {
         assertTrue(hook.verifiedAtas.isEmpty())
         val recover = withBetween(Programs.ASSOCIATED_TOKEN, listOf(me), byteArrayOf(2))
         assertEquals(RecipientStatus.UNKNOWN, recover.headlines.last().status)
-        // A plain classic-token instruction in between keeps the proof.
+        // SOL-R1 (round 5): a P-Token Batch (255) in between can hide a SetAuthority: address match only, red, not cached.
+        val batch = withBetween(Programs.TOKEN, listOf(ata(friendWallet), me), byteArrayOf(0xff.toByte(), 2, 3, 6, 2, 1) + delegate)
+        assertEquals(RecipientStatus.UNKNOWN, batch.headlines.last().status)
+        assertTrue(batch.verifiedAtas.isEmpty())
+        assertEquals(Risk.DANGER, batch.worstRisk)
+        assertTrue(batch.unexplained.isNotEmpty())
+        // A plain classic-token instruction (SyncNative) in between keeps the proof.
+        val sync = withBetween(Programs.TOKEN, listOf(tokenAccount), byteArrayOf(17))
+        assertEquals(RecipientStatus.PROVEN, sync.headlines.single().status)
+        // So does a memo.
         val memo = withBetween(Programs.MEMO, listOf(me), "hi".toByteArray())
         assertEquals(RecipientStatus.PROVEN, memo.headlines.single().status)
         assertTrue(memo.verifiedAtas.isNotEmpty())

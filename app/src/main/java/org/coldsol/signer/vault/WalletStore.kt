@@ -79,7 +79,8 @@ class WalletStore(private val context: Context) {
     /** Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet. */
     /** Journalled before the seed is written: an interrupted create is wiped at the next start (see [StoreRepair]). */
     fun create(id: String, name: String, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, scheme: PathScheme, pinOnly: Boolean) {
-        Journal.add(journal, id)
+        val entry = Journal.Entry(Journal.Op.CREATE, id, Journal.generation(prefs))
+        Journal.add(journal, entry)
         seedStore(id).save(pending, authenticatedCipher, seed)
         try {
             val accounts = AccountDeriver.derive(seed, scheme)
@@ -95,10 +96,10 @@ class WalletStore(private val context: Context) {
         } catch (e: StorageException) {
             // The wallet is not recorded: remove its encrypted seed and key rather than leave them orphaned.
             seedStore(id).wipe()
-            Journal.remove(journal, id)
+            Journal.remove(journal, entry)
             throw e
         }
-        Journal.remove(journal, id)
+        Journal.remove(journal, entry)
         cache = null
     }
 
@@ -153,17 +154,18 @@ class WalletStore(private val context: Context) {
     fun delete(wallet: Wallet) {
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
         // Journalled first, so a delete interrupted after the index write is finished at the next start.
-        Journal.add(journal, wallet.id)
+        val entry = Journal.Entry(Journal.Op.DELETE, wallet.id, Journal.generation(prefs))
+        Journal.add(journal, entry)
         val gone = prefs.all.keys.filter { it.startsWith("${wallet.id}.") }
         try {
             prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - wallet.id).joinToString(",")) }
         } catch (e: StorageException) {
-            Journal.remove(journal, wallet.id)
+            Journal.remove(journal, entry)
             throw e
         }
         cache = null
         wallet.seedStore.wipe()
-        Journal.remove(journal, wallet.id)
+        Journal.remove(journal, entry)
     }
 
     /**

@@ -68,18 +68,23 @@ class StoreRepairTest {
         override fun wipe(id: String) { files.removeAll { it.startsWith("seed-$id.") }; keys.remove(id) }
         override fun wipeTemp(name: String) { if (tmpThrows) throw java.io.IOException("disk"); files -= name }
         fun addSeed(id: String) { files += "seed-$id.enc"; keys += id }
-        fun index(vararg ids: String) { prefs.map["ids"] = ids.joinToString(","); ids.forEach { prefs.map["$it.name"] = "x" } }
-        fun journal(vararg ids: String) { journal.map["pending"] = ids.toMutableSet() }
+        fun index(vararg ids: String) {
+            prefs.map["ids"] = ids.joinToString(","); prefs.map.putIfAbsent(Journal.GENERATION, "g1"); ids.forEach { prefs.map["$it.name"] = "x" }
+        }
+        /** Journal entries against generation [gen] (default: the current index's). */
+        fun journal(vararg ids: String, op: Journal.Op = Journal.Op.DELETE, gen: String? = null) {
+            journal.map["pending"] = ids.map { Journal.Entry(op, it, gen ?: prefs.map[Journal.GENERATION] as String? ?: "g1").encode() }.toMutableSet()
+        }
     }
 
     private fun device() = FakeStorage().apply { addSeed("aaaaaaaa"); index("aaaaaaaa") }
 
     /** Killed after a create wrote the seed but before the index: journalled, so wiped. */
     @Test fun interruptedCreateIsWiped() {
-        val d = device(); d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb")
+        val d = device(); d.addSeed("bbbbbbbb"); d.journal("bbbbbbbb", op = Journal.Op.CREATE)
         assertTrue(StoreRepair.run(d, "ids"))
         assertTrue("seed-bbbbbbbb.enc" !in d.files && "bbbbbbbb" !in d.keys)
-        assertTrue(Journal.pending(d.journal).isEmpty())
+        assertTrue(Journal.entries(d.journal).isEmpty())
         assertTrue("seed-aaaaaaaa.enc" in d.files)
     }
 
@@ -109,7 +114,7 @@ class StoreRepairTest {
         val d = device(); d.journal("aaaaaaaa")
         assertTrue(!StoreRepair.run(d, "ids"))
         assertTrue("seed-aaaaaaaa.enc" in d.files)
-        assertTrue(Journal.pending(d.journal).isEmpty())
+        assertTrue(Journal.entries(d.journal).isEmpty())
     }
 
     /** Settings for the id still exist although the index lacks it: inconsistent, so left alone. */
@@ -139,8 +144,43 @@ class StoreRepairTest {
     /** The journal entry must be on disk before an operation starts. */
     @Test fun journalWriteFailureThrows() {
         val j = FakePrefs(1)
-        try { Journal.add(j, "aaaaaaaa"); fail("no exception") } catch (_: StorageException) {}
-        assertTrue(Journal.pending(j).isEmpty())
+        try { Journal.add(j, Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", "g1")); fail("no exception") } catch (_: StorageException) {}
+        assertTrue(Journal.entries(j).isEmpty())
+        val p = FakePrefs(1)
+        try { Journal.generation(p); fail("no exception") } catch (_: StorageException) {}
+        assertTrue(p.map.isEmpty())
+    }
+
+    /**
+     * BOTH-R2 (round 5): a create committed but its journal entry could not be cleared; later the index is lost and
+     * a new wallet builds a new one. The stale entry belongs to the old index generation: the seed is kept.
+     */
+    @Test fun staleEntryAfterIndexRebuildKeepsSeed() {
+        val d = FakeStorage(); d.addSeed("aaaaaaaa"); d.index("aaaaaaaa")
+        val stale = Journal.Entry(Journal.Op.CREATE, "aaaaaaaa", Journal.generation(d.prefs))
+        Journal.add(d.journal, stale)                       // create committed, clearing the entry failed
+        d.prefs.map.clear()                                 // the index is lost
+        assertTrue(!StoreRepair.run(d, "ids"))              // first start: no index, seed kept
+        assertTrue("seed-aaaaaaaa.enc" in d.files)
+        d.addSeed("bbbbbbbb")                               // the user creates another wallet: a new index
+        Journal.generation(d.prefs); d.prefs.map["ids"] = "bbbbbbbb"; d.prefs.map["bbbbbbbb.name"] = "y"
+        assertTrue(!StoreRepair.run(d, "ids"))              // restart
+        assertTrue("seed-aaaaaaaa.enc" in d.files && "aaaaaaaa" in d.keys)
+        assertTrue(Journal.entries(d.journal).isEmpty())
+    }
+
+    /** A DELETE entry against the current index whose id is still listed: the delete never committed. */
+    @Test fun uncommittedDeleteKeepsWallet() {
+        val d = device(); d.journal("aaaaaaaa", op = Journal.Op.DELETE)
+        assertTrue(!StoreRepair.run(d, "ids"))
+        assertTrue("seed-aaaaaaaa.enc" in d.files)
+    }
+
+    /** Entries that do not parse (an older format) never cause a wipe. */
+    @Test fun unparsableEntryIsIgnored() {
+        val d = device(); d.addSeed("bbbbbbbb"); d.journal.map["pending"] = mutableSetOf("bbbbbbbb")
+        assertTrue(!StoreRepair.run(d, "ids"))
+        assertTrue("seed-bbbbbbbb.enc" in d.files)
     }
 
     private fun oldRecord() = FakePrefs().apply { map["fp"] = "73c5da0a"; map["pubkeys"] = "00" }
