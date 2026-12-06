@@ -166,21 +166,18 @@ class WalletStore(private val context: Context) {
     /** See [StoreRepair]: runs before anything reads the wallet list. */
     private fun repair() {
         val dir = context.noBackupFilesDir
-        val files = dir.list() ?: return  // storage not readable: change nothing
-        // A leftover .tmp is an interrupted save: the complete file (if any) is still in place.
-        files.filter { it.endsWith(".enc.tmp") && StoreRepair.SEED_FILE.matches(it) }.forEach { SeedStore.wipeFile(java.io.File(dir, it)) }
-        val indexed = ids()
-        val stored = files.mapNotNull { StoreRepair.SEED_FILE.matchEntire(it)?.groupValues?.get(1) }.toSet() +
-            SeedStore.aliases().mapNotNull { StoreRepair.KEY_ALIAS.matchEntire(it)?.groupValues?.get(1) } +
-            StoreRepair.idsInSettings(prefs.all.keys)
-        val plan = StoreRepair.plan(indexed, indexed.filter { seedStore(it).exists() }.toSet(), stored)
-        if (plan.dropRecords.isEmpty() && plan.wipeIds.isEmpty()) return
-        val clear = prefs.all.keys.filter { k -> (plan.dropRecords + plan.wipeIds).any { k.startsWith("$it.") } }
-        // Index first, as in delete(): a crash after this leaves only orphans, which the next start wipes.
-        runCatching { prefs.commitOrRestore { clear.forEach { remove(it) }; putString(KEY_IDS, (indexed - plan.dropRecords).joinToString(",")) } }
-            .onFailure { return }
-        plan.wipeIds.forEach { runCatching { SeedStore.forWallet(context, it).wipe() } }
-        cache = null
+        val storage = object : RepairStorage {
+            override val prefs = this@WalletStore.prefs
+            override fun seedFiles() = dir.list()?.toList()
+            override fun keyAliases() = SeedStore.aliases()
+            override fun hasSeed(id: String) = seedStore(id).exists()
+            override fun wipe(id: String) = SeedStore.forWallet(context, id).wipe()
+            override fun wipeTemp(name: String) = SeedStore.wipeFile(java.io.File(dir, name))
+            override fun legacyPresent() = java.io.File(dir, "seed.enc").exists() || SeedStore.aliases().any { it.startsWith("coldsol-seed-key") }
+            override fun legacyUnmigrated() = context.getSharedPreferences("vault", Context.MODE_PRIVATE).contains("fp")
+            override fun wipeLegacy() = SeedStore.legacy(context).wipe()
+        }
+        if (StoreRepair.run(storage, KEY_IDS)) cache = null
     }
 
     private fun ids(): List<String> = prefs.getString(KEY_IDS, "")!!.split(",").filter { it.isNotEmpty() }
@@ -189,26 +186,8 @@ class WalletStore(private val context: Context) {
      * Version 0.1 kept a single wallet in the "vault" preferences with "seed.enc". Register it as the
      * first wallet without touching its encrypted file or Keystore keys, then drop the old preferences.
      */
-    private fun migrateSingleWallet() {
-        val old = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
-        val fp = old.getString("fp", null) ?: return
-        if (ids().isEmpty()) {
-            val id = "w0"
-            prefs.edit()
-                .putBoolean("$id.legacy", true)
-                .putString("$id.name", "钱包 1")
-                .putString("$id.fp", fp)
-                .putString("$id.scheme", old.getString("scheme", PathScheme.BIP44_CHANGE.name))
-                .putString("$id.pubkeys", old.getString("pubkeys", ""))
-                .putBoolean("$id.strongbox", old.getBoolean("strongbox", false))
-                .putBoolean("$id.pin_only", old.getBoolean("pin_only", false))
-                .putString(KEY_IDS, id)
-                .commit()
-                // Keep the old record for the next start rather than lose the only reference to the wallet.
-                .let { if (!it) return }
-        }
-        old.edit().clear().commit()
-    }
+    private fun migrateSingleWallet() =
+        StoreRepair.migrateLegacy(prefs, context.getSharedPreferences("vault", Context.MODE_PRIVATE), KEY_IDS)
 
     companion object {
         private const val KEY_IDS = "ids"

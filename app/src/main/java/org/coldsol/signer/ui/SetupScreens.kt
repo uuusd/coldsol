@@ -24,15 +24,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.text.KeyboardOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -41,13 +37,6 @@ import org.coldsol.signer.solana.Risk
 import org.coldsol.signer.vault.AccountDeriver
 import org.coldsol.signer.vault.PathScheme
 import java.security.SecureRandom
-
-/** Keyboard settings that keep the IME from learning or suggesting secret words. */
-private val SecretKeyboard = KeyboardOptions(
-    capitalization = KeyboardCapitalization.None,
-    autoCorrectEnabled = false,
-    keyboardType = KeyboardType.Password,
-)
 
 @Composable
 fun WelcomeScreen(onImport: () -> Unit, onGenerate: () -> Unit, onBack: (() -> Unit)? = null) {
@@ -157,8 +146,6 @@ fun ConfigureScreen(
     // 0 = passphrase, 1 = confirmation, null = in-app keyboard hidden.
     var activePass by remember { mutableStateOf<Int?>(null) }
     var showPass by remember { mutableStateOf(false) }
-    // Escape hatch for a passphrase with characters the in-app keyboard lacks (e.g. Chinese): the system IME then sees it.
-    var systemIme by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     var scheme by remember { mutableStateOf(PathScheme.BIP44_CHANGE) }
     var preview by remember { mutableStateOf<String?>(null) }
@@ -175,7 +162,7 @@ fun ConfigureScreen(
 
     Page("钱包设置", onBack, bottomBar = {
         val target = activePass
-        if (usePassphrase && !systemIme && target != null) {
+        if (usePassphrase && target != null) {
             fun edit(f: (String) -> String) { if (target == 0) passphrase = f(passphrase) else confirm = f(confirm) }
             InAppKeyboard(letters = false, onChar = { c -> edit { it + c } }, onBackspace = { edit { it.dropLast(1) } },
                 onSpace = { edit { "$it " } }, onDone = { activePass = if (target == 0) 1 else null })
@@ -198,23 +185,13 @@ fun ConfigureScreen(
             Text("  使用 BIP39 密码（第 25 个词）", modifier = Modifier.padding(start = 8.dp))
         }
         if (usePassphrase) {
-            if (!systemIme) {
-                SecretBox("BIP39 密码", passphrase, active = activePass == 0, masked = !showPass, onClick = { focus.clearFocus(); activePass = 0 })
-                SecretBox("再次输入", confirm, active = activePass == 1, masked = !showPass, onClick = { focus.clearFocus(); activePass = 1 })
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { showPass = !showPass }) {
-                    Checkbox(checked = showPass, onCheckedChange = { showPass = it })
-                    Text("显示密码")
-                }
-                Label("密码用应用内键盘输入，不经过系统输入法。")
-                TextButton(onClick = { systemIme = true; activePass = null }) { Text("密码含中文等键盘上没有的字符？改用系统输入法", fontSize = 13.sp) }
-            } else {
-                Banner(Risk.WARN, "正在使用系统输入法：输入法应用能看到你输入的密码。只在本机没有安装第三方输入法时使用。")
-                OutlinedTextField(passphrase, { passphrase = it }, label = { Text("BIP39 密码") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(confirm, { confirm = it }, label = { Text("再次输入") }, singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { systemIme = false }) { Text("改回应用内键盘", fontSize = 13.sp) }
+            SecretBox("BIP39 密码", passphrase, active = activePass == 0, masked = !showPass, onClick = { focus.clearFocus(); activePass = 0 })
+            SecretBox("再次输入", confirm, active = activePass == 1, masked = !showPass, onClick = { focus.clearFocus(); activePass = 1 })
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { showPass = !showPass }) {
+                Checkbox(checked = showPass, onCheckedChange = { showPass = it })
+                Text("显示密码")
             }
+            Label("密码用应用内键盘输入，不经过系统输入法。支持英文字母、数字、空格和键盘上的全部英文符号。")
             if (passphrase.length > MAX_PASSPHRASE || confirm.length > MAX_PASSPHRASE)
                 Banner(Risk.DANGER, "密码超过 $MAX_PASSPHRASE 个字符，无法保存。不会截断，请检查输入。")
             else if (confirm.isNotEmpty() && confirm != passphrase) Banner(Risk.WARN, "两次输入不一致")

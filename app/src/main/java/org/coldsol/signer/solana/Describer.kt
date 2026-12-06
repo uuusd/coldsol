@@ -104,7 +104,11 @@ class Describer(
     private val history: Map<String, Int> = emptyMap(),
 ) {
 
+    /** ATAs whose owner at transfer time this transaction proves (see token()); only these are remembered. */
+    private val provenInTx = mutableSetOf<String>()
+
     fun describe(msg: Message): TxSummary {
+        provenInTx.clear()
         val warnings = mutableListOf<Pair<Risk, String>>()
         val views = mutableListOf<InstructionView>()
         var cuLimit: Long? = null
@@ -207,7 +211,7 @@ class Describer(
             version = msg.version?.let { "v$it" } ?: "legacy",
             // Only accounts this transaction actually pays: an unrelated ATA creation bundled in by the online
             // side must not make that wallet look like a verified, previously used recipient later.
-            verifiedAtas = created.filter { it.valid && it.ata in tokenDestinations(msg) && it.ata !in reassigned && ANY !in reassigned }.associate { it.ata to KnownAta(it.owner, it.mint, it.tokenProgram) },
+            verifiedAtas = created.filter { it.valid && it.ata in provenInTx && it.ata in tokenDestinations(msg) && it.ata !in reassigned && ANY !in reassigned }.associate { it.ata to KnownAta(it.owner, it.mint, it.tokenProgram) },
             recipients = recipients,
         )
     }
@@ -517,6 +521,10 @@ class Describer(
         if (epoch.signum() != 0) "epoch $epoch" else null,
     ).joinToString(" 且 ")
 
+    /** "✓" only where the owner at transfer time is proven; an address match says what it is. */
+    private fun walletField(owner: String, addressMatchOnly: Boolean) =
+        Field(if (addressMatchOnly) "收款钱包（地址匹配）" else "收款钱包 ✓", label(owner), true)
+
     private fun programName(program: String): String = when (program) {
         Programs.SYSTEM -> "系统程序 $program"
         Programs.STAKE -> "质押程序 $program"
@@ -535,7 +543,16 @@ class Describer(
         // Only an ATA created / checked by an instruction before this transfer proves its owner at execution time:
         // Create fails on an existing account and CreateIdempotent fails when the existing account's owner differs.
         val here = msg.instructions.indexOfFirst { it === ix }
-        fun before(c: CreatedAta) = msg.instructions.indexOfFirst { it === c.instruction } in 0 until here
+        // Between that check and the transfer, any program other than these could change the account through a CPI
+        // (e.g. SetAuthority signed by a wallet it was given); then the check proves nothing at transfer time.
+        fun before(c: CreatedAta): Boolean {
+            val at = msg.instructions.indexOfFirst { it === c.instruction }
+            if (at !in 0 until here) return false
+            return msg.instructions.subList(at + 1, here).all { between ->
+                val id = between.programIdIndex
+                id < msg.accountKeys.size && Base58.encode(msg.accountKeys[id]) in CANNOT_REASSIGN
+            }
+        }
         val classic = program == Programs.TOKEN
         return when (d.u8(0)) {
             3 -> {
@@ -544,6 +561,7 @@ class Describer(
                 val c = createdHere
                     ?: dst?.let { d -> known[d]?.takeIf { it.ata() == d }?.let { k -> CreatedAta(ix, d, k.owner, k.mint, k.tokenProgram, true) } }
                 val mayChange = classic && createdHere == null
+                if (createdHere != null && !ownerChanging(dst)) provenInTx += createdHere.ata
                 val base = listOf(Field("从代币账户", acc(0)), Field("到代币账户", acc(1)), Field("数量（原始单位）", d.u64(1).toString(), true), Field("签名者", acc(2)))
                 val rawAmount = "${d.u64(1)} 最小单位"
                 when {
@@ -551,8 +569,8 @@ class Describer(
                         headline = Headline(rawAmount, acc(1), RecipientStatus.UNKNOWN))
                     ownerChanging(dst) -> InstructionView("转账代币 ($prog)", base, Risk.DANGER, ownerChangeNote,
                         headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
-                    c != null -> InstructionView("转账代币 ($prog)", listOf(Field("收款钱包 ✓", label(c.owner), true), Field("代币", tokenLabel(c.mint))) + base,
-                        Risk.WARN, "旧式 Transfer 指令不含小数位，数量为最小单位",
+                    c != null -> InstructionView("转账代币 ($prog)", listOf(walletField(c.owner, mayChange), Field("代币", tokenLabel(c.mint))) + base,
+                        Risk.WARN, "旧式 Transfer 指令不含小数位，数量为最小单位" + if (mayChange) "。$ADDRESS_MATCH_ONLY" else "",
                         headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner), ownerMayChange = mayChange))
                     else -> InstructionView("转账代币 ($prog)", base, Risk.WARN,
                         "旧式 Transfer 指令不包含代币种类，无法离线确认收款钱包",
@@ -577,20 +595,21 @@ class Describer(
                 val ownOwner = ownAccounts.keys.firstOrNull { Pda.associatedTokenAccount(it, mint, program) == dst }
                 val decoy = created.firstOrNull { it.mint == mint && it.ata != dst && it.owner !in ownAccounts }
                 val remembered = known[dst]?.takeIf { it.mint == mint && it.tokenProgram == program && it.ata() == dst }
+                if (viaCreate != null && !ownerChanging(dst)) provenInTx += viaCreate.ata
                 when {
                     ownerChanging(dst) -> InstructionView(title, head + tail, Risk.DANGER, ownerChangeNote,
                         headline = Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN))
-                    viaCreate != null -> InstructionView(title, head + Field("收款钱包 ✓", label(viaCreate.owner), true) + tail,
-                        note = "已离线核对：收款账户是上面这个钱包的标准关联代币账户（ATA）地址",
+                    viaCreate != null -> InstructionView(title, head + walletField(viaCreate.owner, false) + tail,
+                        note = "已离线核对：本交易先创建/校验了这个钱包的标准关联代币账户（ATA），之后才转账，中间没有能改动它的程序",
                         headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner)))
-                    ownOwner != null -> InstructionView(title, head + Field("收款钱包 ✓", label(ownOwner), true) + tail,
-                        note = "已离线核对：收款账户是本钱包自己的关联代币账户（ATA）地址",
+                    ownOwner != null -> InstructionView(title, head + walletField(ownOwner, classic) + tail,
+                        note = "地址匹配：收款账户是本钱包自己的关联代币账户（ATA）地址" + if (classic) "。$ADDRESS_MATCH_ONLY" else "",
                         headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF, ownerMayChange = classic))
                     decoy != null -> InstructionView(title, head + tail, Risk.DANGER,
                         "交易为 ${decoy.owner} 创建了代币账户，但代币实际转入另一个账户！这是典型的替换收款人攻击。",
                         RecipientCheck(mint, program, dst), Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ 疑似替换收款人攻击：收款账户与交易中创建的账户不一致"))
-                    remembered != null -> InstructionView(title, head + Field("收款钱包 ✓", label(remembered.owner), true) + tail,
-                        note = "已离线核对：与之前核对过的收款人 ATA 地址一致（地址簿）",
+                    remembered != null -> InstructionView(title, head + walletField(remembered.owner, classic) + tail,
+                        note = "地址匹配：与之前核对过的收款人 ATA 地址一致（地址簿）" + if (classic) "。$ADDRESS_MATCH_ONLY" else "",
                         headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner), ownerMayChange = classic))
                     else -> InstructionView(title, head + tail, Risk.WARN,
                         "“到”是对方的代币账户，不是钱包地址。交易里没有能证明它属于谁的信息，请输入对方钱包地址核对（核对一次后会记住）。",
@@ -789,3 +808,11 @@ private fun ByteArray.toHexShort(): String {
     val hex = joinToString("") { "%02x".format(it) }
     return if (hex.length > 160) hex.take(160) + "…（共 $size 字节）" else hex.ifEmpty { "(空)" }
 }
+
+/** Programs that cannot change a token account's owner (SetAuthority at top level is caught separately). */
+private val CANNOT_REASSIGN = setOf(
+    Programs.SYSTEM, Programs.COMPUTE_BUDGET, Programs.TOKEN, Programs.TOKEN_2022, Programs.ASSOCIATED_TOKEN,
+    Programs.MEMO, Programs.MEMO_V1, Programs.STAKE,
+) + Programs.PRECOMPILES
+
+private const val ADDRESS_MATCH_ONLY = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者"

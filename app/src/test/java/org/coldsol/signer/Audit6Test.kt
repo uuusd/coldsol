@@ -169,4 +169,28 @@ class Audit6Test {
         val after = tx(false).headlines.single()
         assertEquals(RecipientStatus.UNKNOWN, after.status)
     }
+
+    /** SOL-R1 (round 3): an unknown program between the ATA check and the transfer may change the account via CPI. */
+    @Test fun unknownProgramBetweenCreateAndTransfer() {
+        val s = describe(TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet)), readonlyUnsigned = listOf(friendWallet, usdc, system, token, ataProg, unknownProgram))
+            .ix(Programs.ASSOCIATED_TOKEN, listOf(me, ata(friendWallet), friendWallet, usdc, system, token), byteArrayOf(1))
+            .ix(Base58.encode(unknownProgram), listOf(me, ata(friendWallet)), byteArrayOf(7))
+            .ix(Programs.TOKEN, listOf(ata(me), usdc, ata(friendWallet), me), transferChecked))
+        val h = s.headlines.single()
+        assertEquals(RecipientStatus.UNKNOWN, h.status)
+        assertTrue(s.verifiedAtas.isEmpty())
+    }
+
+    /** SOL-R1 (round 3): details never show a tick for an address match. */
+    @Test fun detailLabelsMatchSummary() {
+        val own = describe(TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet)), readonlyUnsigned = listOf(usdc, token))
+            .ix(Programs.TOKEN, listOf(ata(friendWallet), usdc, ata(me), me), transferChecked))
+        val labels = own.instructions.flatMap { it.fields }.map { it.label }
+        assertTrue("收款钱包（地址匹配）" in labels)
+        assertTrue(labels.none { it.contains("✓") })
+        val t22 = Base58.decode(Programs.TOKEN_2022)
+        val proven = describe(TestTx(listOf(me), writableUnsigned = listOf(ata22(me), tokenAccount), readonlyUnsigned = listOf(usdc, t22))
+            .ix(Programs.TOKEN_2022, listOf(tokenAccount, usdc, ata22(me), me), transferChecked))
+        assertTrue(proven.instructions.flatMap { it.fields }.any { it.label == "收款钱包 ✓" })
+    }
 }

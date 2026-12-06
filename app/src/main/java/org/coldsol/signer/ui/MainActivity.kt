@@ -73,20 +73,29 @@ class MainActivity : FragmentActivity() {
     // Debug-only injected QR parts; a state so a new injection reaches the running UI without rebuilding it.
     private var injected by mutableStateOf<List<String>?>(null)
 
-    /** The current gesture started while another app's window covered part of the screen: drop all of it. */
+    /** Another app's window covered the screen during the current gesture: the rest of it is dropped. */
     private var obscuredGesture = false
 
     /**
      * filterTouchesWhenObscured only drops touches that pass through another window. An overlay that covers just part
-     * of the screen (FLAG_WINDOW_IS_PARTIALLY_OBSCURED) can still hide what is being confirmed, so a gesture
-     * flagged either way is ignored as a whole and the user is told why.
+     * of the screen (FLAG_WINDOW_IS_PARTIALLY_OBSCURED) can still hide what is being confirmed, so a gesture flagged
+     * either way is dropped (ACTION_CANCEL to the views if it was already under way) and the user is told why.
+     * Android computes these flags when a gesture starts; an overlay that appears in the middle of one is not
+     * flagged, which is why overlays are also hidden outright on Android 12+ (setHideOverlayWindows in onCreate).
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            obscuredGesture = ev.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
-            if (obscuredGesture) Toast.makeText(this, "有其他应用的窗口覆盖在屏幕上，已忽略这次点击。请关闭悬浮窗后再操作。", Toast.LENGTH_LONG).show()
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) obscuredGesture = false
+        val flagged = ev.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
+        if (flagged && !obscuredGesture) {
+            obscuredGesture = true
+            if (ev.actionMasked != MotionEvent.ACTION_DOWN) {
+                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+            }
+            Toast.makeText(this, "有其他应用的窗口覆盖在屏幕上，已忽略这次点击。请关闭悬浮窗后再操作。", Toast.LENGTH_LONG).show()
         }
-        if (obscuredGesture) return false
+        if (obscuredGesture) return true
         return super.dispatchTouchEvent(ev)
     }
 

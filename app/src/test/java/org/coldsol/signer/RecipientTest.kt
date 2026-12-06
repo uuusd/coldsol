@@ -77,7 +77,8 @@ class RecipientTest {
         val tx = TestTx(listOf(me), writableUnsigned = listOf(ata(me), dst), readonlyUnsigned = listOf(usdc, token))
             .ix(Programs.TOKEN, listOf(ata(me), usdc, dst, me), transferChecked(ata(me), dst)).build()
         val t = describe(tx).instructions[0]
-        assertTrue(t.fields.first { it.label == "收款钱包 ✓" }.value.contains("本钱包 账户 4"))
+        // Classic SPL Token: an address match, not proven ownership (SOL-R1).
+        assertTrue(t.fields.first { it.label == "收款钱包（地址匹配）" }.value.contains("本钱包 账户 4"))
         assertEquals(Risk.INFO, t.risk)
     }
 
