@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,7 +75,7 @@ const val MAX_PASSPHRASE = 1024
 
 /**
  * The in-app keyboard. [letters] = lowercase a–z only (recovery words); otherwise shift and a symbols page cover
- * printable ASCII. [onSpace] null hides the space key.
+ * printable ASCII. [onSpace] null hides the space key. [enabled] greys out keys that cannot be typed now.
  */
 @Composable
 fun ColumnScope.InAppKeyboard(
@@ -83,6 +84,8 @@ fun ColumnScope.InAppKeyboard(
     onBackspace: () -> Unit,
     onSpace: (() -> Unit)?,
     onDone: (() -> Unit)? = null,
+    enabled: (Char) -> Boolean = { true },
+    spaceLabel: String = "空格",
 ) {
     var shift by remember { mutableStateOf(false) }
     var symbols by remember { mutableStateOf(false) }
@@ -99,7 +102,7 @@ fun ColumnScope.InAppKeyboard(
                 if (side > 0) Spacer(Modifier.weight(side))
                 row.forEach { c ->
                     val ch = if (shift && !symbols) c.uppercaseChar() else c
-                    Key(ch.toString(), Modifier.weight(1f)) { onChar(ch) }
+                    Key(ch.toString(), Modifier.weight(1f), enabled = enabled(ch)) { onChar(ch) }
                 }
                 if (side > 0) Spacer(Modifier.weight(side))
             }
@@ -109,7 +112,7 @@ fun ColumnScope.InAppKeyboard(
                 Key(if (symbols) "ABC" else "?123", Modifier.weight(1.5f)) { symbols = !symbols; shift = false }
                 if (!symbols) Key(if (shift) "⇧ 大写" else "⇧", Modifier.weight(1.5f), highlight = shift) { shift = !shift }
             }
-            if (onSpace != null) Key("空格", Modifier.weight(4f)) { onSpace() }
+            if (onSpace != null) Key(spaceLabel, Modifier.weight(4f)) { onSpace() }
             Key("⌫ 删除", Modifier.weight(2f)) { onBackspace() }
             if (onDone != null) Key("完成", Modifier.weight(1.5f), highlight = true) { onDone() }
         }
@@ -117,7 +120,13 @@ fun ColumnScope.InAppKeyboard(
 }
 
 @Composable
-private fun RowScope.Key(text: String, modifier: Modifier, highlight: Boolean = false, onClick: () -> Unit) {
+private fun RowScope.Key(
+    text: String,
+    modifier: Modifier,
+    highlight: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     Box(
         modifier
             .heightIn(min = 46.dp)
@@ -125,10 +134,16 @@ private fun RowScope.Key(text: String, modifier: Modifier, highlight: Boolean = 
                 if (highlight) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 RoundedCornerShape(6.dp),
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, fontSize = if (text.length == 1) 18.sp else 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(
+            text,
+            fontSize = if (text.length == 1) 18.sp else 14.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            color = if (enabled) LocalContentColor.current else LocalContentColor.current.copy(alpha = 0.25f),
+        )
     }
 }

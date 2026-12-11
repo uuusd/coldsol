@@ -58,18 +58,25 @@ fun ImportScreen(bip39: Bip39, onBack: () -> Unit, onNext: (List<String>) -> Uni
     val lastDone = lastPartial.isEmpty() || bip39.isWord(lastPartial)
     val error = if (words.size in Bip39.VALID_LENGTHS && lastDone) bip39.validate(words) else null
     val sugg = bip39.suggestions(lastPartial).filter { it != lastPartial }
+    // Space turns a prefix that only one word starts with into that word; a letter no word continues with is greyed.
+    val completion = bip39.completion(lastPartial)
     Page("导入助记词", onBack, bottomBar = {
         if (sugg.isNotEmpty()) Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             sugg.forEach { w -> OutlinedButton(onClick = { text = text.dropLast(lastPartial.length) + w + " " }) { Text(w) } }
         }
         InAppKeyboard(
             letters = true,
-            onChar = { c -> if (text.length < 24 * 9) text += c },
+            onChar = { c -> if (text.length < 24 * 9 && bip39.hasPrefix(lastPartial + c)) text += c },
             onBackspace = { text = text.dropLast(1) },
-            onSpace = { if (text.isNotEmpty() && !text.endsWith(" ")) text += " " },
+            onSpace = {
+                if (completion != null) text = text.dropLast(lastPartial.length) + completion + " "
+                else if (text.isNotEmpty() && !text.endsWith(" ")) text += " "
+            },
+            enabled = { c -> bip39.hasPrefix(lastPartial + c) },
+            spaceLabel = if (completion != null && completion != lastPartial) "空格 补全" else "空格",
         )
     }) {
-        Text("按顺序输入 12 或 24 个英文单词，用空格分隔。")
+        Text("按顺序输入 12 或 24 个英文单词，用空格分隔。每个单词输入前 4 个字母后按空格即可补全。")
         SecretBox("助记词", text, active = true, onClick = {}, minLines = 4)
         val unknown = words.dropLast(if (lastPartial.isEmpty()) 0 else 1).filterNot { bip39.isWord(it) }
         Label("已输入 ${words.size} 个单词 · 使用下方的应用内键盘输入，不经过系统输入法")
@@ -99,7 +106,14 @@ fun GenerateScreen(bip39: Bip39, onBack: () -> Unit, onNext: (List<String>) -> U
             if (checkSugg.isNotEmpty()) Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 checkSugg.forEach { w -> OutlinedButton(onClick = { edit { w }; if (activeCheck < 2) activeCheck++ }) { Text(w) } }
             }
-            InAppKeyboard(letters = true, onChar = { c -> edit { it + c } }, onBackspace = { edit { it.dropLast(1) } }, onSpace = null)
+            val typed = answers.value[activeCheck]
+            InAppKeyboard(
+                letters = true,
+                onChar = { c -> if (bip39.hasPrefix(typed + c)) edit { it + c } },
+                onBackspace = { edit { it.dropLast(1) } },
+                onSpace = null,
+                enabled = { c -> bip39.hasPrefix(typed + c) },
+            )
         }
     }) {
         if (!verifying) {

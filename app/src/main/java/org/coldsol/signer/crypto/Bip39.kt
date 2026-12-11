@@ -20,6 +20,19 @@ class Bip39(private val wordlist: List<String>) {
     fun suggestions(prefix: String, limit: Int = 4): List<String> =
         if (prefix.isEmpty()) emptyList() else wordlist.filter { it.startsWith(prefix) }.take(limit)
 
+    /** True when some word starts with [prefix]: a letter that makes this false can never be part of a valid word. */
+    fun hasPrefix(prefix: String): Boolean = wordlist.any { it.startsWith(prefix) }
+
+    /**
+     * The word [prefix] stands for when the space key is pressed: itself if it is a word, else the only word that
+     * starts with it (four letters always suffice), else null.
+     */
+    fun completion(prefix: String): String? {
+        if (prefix.isEmpty()) return null
+        if (prefix in index) return prefix
+        return wordlist.filter { it.startsWith(prefix) }.singleOrNull()
+    }
+
     /** Returns null when valid, otherwise a human readable reason. */
     fun validate(words: List<String>): String? {
         if (words.size !in VALID_LENGTHS) return "助记词必须是 12/15/18/21/24 个单词（当前 ${words.size} 个）"
