@@ -47,6 +47,12 @@ class Headline(
     val resolved: Boolean get() = status != RecipientStatus.UNKNOWN
 }
 
+/**
+ * An associated token account this transaction creates. Its rent (about 0.002 SOL, returned when the account is
+ * closed) is paid by [payer]; the idempotent form charges nothing when the account already exists.
+ */
+class AccountCreation(val payer: String, val owner: String, val idempotent: Boolean)
+
 class InstructionView(
     val title: String,
     val fields: List<Field>,
@@ -56,6 +62,8 @@ class InstructionView(
     val headline: Headline? = null,
     /** Funds stay where they are but cannot be moved (lockup under a stranger's custodian, data on a wallet account). */
     val freezes: Boolean = false,
+    /** Set for an ATA creation: it spends SOL even though no payment headline describes it. */
+    val creates: AccountCreation? = null,
 )
 
 class TxSummary(
@@ -74,6 +82,9 @@ class TxSummary(
     val headlines: List<Headline> get() = instructions.mapNotNull { it.headline }
 
     val freezesAssets: Boolean get() = instructions.any { it.freezes }
+
+    /** Token accounts created here: their rent leaves the payer, so the summary must not claim nothing is spent. */
+    val accountCreations: List<AccountCreation> get() = instructions.mapNotNull { it.creates }
 
     /**
      * Red instructions whose effect on assets is not captured by a payment headline or the freeze flag (unknown
@@ -147,14 +158,15 @@ class Describer(
                             Field("代币账户", acc(1)),
                             Field("所有者钱包", acc(2), highlight = true),
                             Field("代币", tokenLabel(acc(3))),
-                            Field("付款方", acc(0)),
+                            Field("付款方（支付租金）", acc(0), highlight = true),
                         )
+                        val creation = AccountCreation(payer = acc(0), owner = acc(2), idempotent = kind == "创建（若不存在）")
                         when {
                             // RecoverNested and anything newer: not a creation, so treat it as unparsed.
                             kind == null -> unknown(program, ix, acc)
-                            c == null -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "账户在查找表中或参数缺失，无法离线校验")
-                            !c.valid -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "代币账户地址与所有者钱包不对应（不是标准 ATA）")
-                            else -> InstructionView("$kind 代币账户 (ATA)", fields, note = "已离线核对：该代币账户地址是上面所有者钱包的标准 ATA。创建需支付约 0.00204 SOL 租金")
+                            c == null -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "账户在查找表中或参数缺失，无法离线校验", creates = creation)
+                            !c.valid -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "代币账户地址与所有者钱包不对应（不是标准 ATA）", creates = creation)
+                            else -> InstructionView("$kind 代币账户 (ATA)", fields, note = "已离线核对：该代币账户地址是上面所有者钱包的标准 ATA。$RENT_NOTE", creates = creation)
                         }
                     }
                     Programs.MEMO, Programs.MEMO_V1 -> {
@@ -829,3 +841,6 @@ private fun cannotReassign(program: String, data: ByteArray): Boolean = when (pr
 }
 
 private const val ADDRESS_MATCH_ONLY = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者"
+
+/** Rent of a token account: 165 bytes (SPL Token) ≈ 0.00204 SOL, slightly more for Token-2022 with extensions. */
+const val RENT_NOTE = "若该代币账户尚不存在，付款方要支付约 0.002 SOL 租金（关闭账户时可取回）"

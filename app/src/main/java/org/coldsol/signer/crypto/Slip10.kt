@@ -1,8 +1,5 @@
 package org.coldsol.signer.crypto
 
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
-
 /** SLIP-0010 key derivation for ed25519 (hardened children only). */
 object Slip10 {
     class Node(val key: ByteArray, val chainCode: ByteArray) {
@@ -11,31 +8,36 @@ object Slip10 {
 
     fun master(seed: ByteArray): Node = split(hmac("ed25519 seed".toByteArray(), seed))
 
+    /** Every intermediate node and buffer is wiped, also when a step fails. */
     fun derive(seed: ByteArray, path: DerivationPath): Node {
         var node = master(seed)
-        for (index in path.components) {
-            val data = ByteArray(37)
-            data[0] = 0
-            node.key.copyInto(data, 1)
-            val i = index.toLong() or 0x80000000L
-            data[33] = (i shr 24).toByte(); data[34] = (i shr 16).toByte()
-            data[35] = (i shr 8).toByte(); data[36] = i.toByte()
-            val next = split(hmac(node.chainCode, data))
-            data.fill(0)
+        try {
+            for (index in path.components) {
+                val data = ByteArray(37)
+                try {
+                    data[0] = 0
+                    node.key.copyInto(data, 1)
+                    val i = index.toLong() or 0x80000000L
+                    data[33] = (i shr 24).toByte(); data[34] = (i shr 16).toByte()
+                    data[35] = (i shr 8).toByte(); data[36] = i.toByte()
+                    val next = split(hmac(node.chainCode, data))
+                    node.wipe()
+                    node = next
+                } finally {
+                    data.fill(0)
+                }
+            }
+        } catch (e: Throwable) {
             node.wipe()
-            node = next
+            throw e
         }
         return node
     }
 
-    private fun split(i: ByteArray): Node {
-        val node = Node(i.copyOfRange(0, 32), i.copyOfRange(32, 64))
-        i.fill(0)
-        return node
-    }
+    private fun split(i: ByteArray): Node =
+        try { Node(i.copyOfRange(0, 32), i.copyOfRange(32, 64)) } finally { i.fill(0) }
 
-    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
-        Mac.getInstance("HmacSHA512").run { init(SecretKeySpec(key, "HmacSHA512")); doFinal(data) }
+    private fun hmac(key: ByteArray, data: ByteArray): ByteArray = SecretHmac.sha512(key, data)
 }
 
 /** A BIP32-style path where every component is hardened (the only kind ed25519 supports). */

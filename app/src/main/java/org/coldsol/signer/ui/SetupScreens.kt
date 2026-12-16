@@ -41,7 +41,7 @@ import java.security.SecureRandom
 @Composable
 fun WelcomeScreen(onImport: () -> Unit, onGenerate: () -> Unit, onBack: (() -> Unit)? = null) {
     Page(if (onBack == null) "ColdSol 离线签名" else "添加钱包", onBack) {
-        Text("这是一个永不联网的 Solana 冷钱包签名器。它没有网络权限，私钥只保存在本机，并由安全芯片加密。")
+        Text("这是一个永不联网的 Solana 冷钱包签名器。它没有网络权限，私钥只保存在本机，由系统密钥库中的密钥加密（优先使用 StrongBox 安全芯片，其次 TEE；实际等级在钱包页显示）。")
         Text("联网手机上的 Solflare 会把它识别为一台 Keystone 硬件钱包：通过二维码配对、发起交易，本机审阅后签名。")
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("导入已有助记词") }
         OutlinedButton(onClick = onGenerate, modifier = Modifier.fillMaxWidth()) { Text("生成新助记词（24 个单词）") }
@@ -77,6 +77,7 @@ fun ImportScreen(bip39: Bip39, onBack: () -> Unit, onNext: (List<String>) -> Uni
         )
     }) {
         Text("按顺序输入 12 或 24 个英文单词，用空格分隔。每个单词输入前 4 个字母后按空格即可补全。")
+        Label("如果原钱包设置过 BIP39 密码（第 25 个词），下一步要输入完全相同的密码，否则会得到另一个钱包。")
         SecretBox("助记词", text, active = true, onClick = {}, minLines = 4)
         val unknown = words.dropLast(if (lastPartial.isEmpty()) 0 else 1).filterNot { bip39.isWord(it) }
         Label("已输入 ${words.size} 个单词 · 使用下方的应用内键盘输入，不经过系统输入法")
@@ -206,6 +207,7 @@ fun ConfigureScreen(
                 Text("显示密码")
             }
             Label("密码用应用内键盘输入，不经过系统输入法。支持英文字母、数字、空格和键盘上的全部英文符号。")
+            Banner(Risk.WARN, "BIP39 密码不在助记词里，本机也不保存它。恢复时必须同时有助记词和完全相同的密码（区分大小写、空格和符号）；密码不对不会报错，而是得到另一个空钱包。请把密码离线备份，并记下下面的账户 1 地址，恢复后用来核对。")
             if (passphrase.length > MAX_PASSPHRASE || confirm.length > MAX_PASSPHRASE)
                 Banner(Risk.DANGER, "密码超过 $MAX_PASSPHRASE 个字符，无法保存。不会截断，请检查输入。")
             else if (confirm.isNotEmpty() && confirm != passphrase) Banner(Risk.WARN, "两次输入不一致")
@@ -225,6 +227,6 @@ fun ConfigureScreen(
         Button(onClick = { onSave(effectivePass, scheme, pinOnly, name.trim().ifEmpty { defaultName }) }, enabled = valid && preview != null, modifier = Modifier.fillMaxWidth()) {
             Text("加密保存")
         }
-        Label("保存时需要验证身份。种子由安全芯片中的密钥加密，之后每次签名都需要再次验证。")
+        Label("保存时需要验证身份。种子由系统密钥库中的密钥加密（优先 StrongBox 安全芯片，其次 TEE），保存后钱包页显示实际等级；之后每次签名都需要再次验证。")
     }
 }

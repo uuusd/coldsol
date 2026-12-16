@@ -43,6 +43,7 @@ import org.coldsol.signer.solana.RecipientCheck
 import org.coldsol.signer.solana.Headline
 import org.coldsol.signer.solana.Programs
 import org.coldsol.signer.solana.RecipientStatus
+import org.coldsol.signer.solana.RENT_NOTE
 import org.coldsol.signer.solana.Risk
 import org.coldsol.signer.solana.TxSummary
 import org.coldsol.signer.vault.Review
@@ -155,8 +156,10 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
     val color = when (s.worstRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
     InfoCard(color = color.copy(alpha = 0.12f)) {
         val unexplained = s.unexplained
+        val creations = s.accountCreations
         if (payments.isEmpty() && !s.freezesAssets && unexplained.isEmpty()) {
-            Text("不转出资产", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            // Creating a token account spends the payer's SOL on rent: never call that "nothing leaves".
+            Text(if (creations.isEmpty()) "不转出资产" else "不转出代币，但可能支付建户租金", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString("、"))
         }
         payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual) }
@@ -175,6 +178,15 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
             if (payments.isNotEmpty()) HorizontalDivider()
             Text("冻结资产", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
             Small(s.instructions.filter { it.freezes }.map { it.title }.distinct().joinToString("、"))
+        }
+        creations.forEach { c ->
+            HorizontalDivider()
+            Text("新建代币账户", fontWeight = FontWeight.SemiBold)
+            Label("账户所有者")
+            Mono(c.owner, fontSize = AddressSize)
+            Label("付款方")
+            Mono(c.payer, fontSize = AddressSize)
+            Small(RENT_NOTE + if (c.idempotent) "；已存在则不收取。" else "；账户已存在时这笔交易会失败。")
         }
     }
 }

@@ -69,6 +69,13 @@ private sealed class Screen {
     class Signed(val ur: UR) : Screen()
 }
 
+/**
+ * Where a pre-unlocked seed may stay: the scan tab, and the review of a request for that same wallet. Anywhere else
+ * (another tab, a rejected request, another wallet's request, settings) it is wiped at once.
+ */
+private fun Screen.keepsUnlocked(walletId: String) =
+    this == Screen.Tabs(Tab.SCAN) || (this is Screen.ReviewRequest && this.walletId == walletId)
+
 class MainActivity : FragmentActivity() {
     // Debug-only injected QR parts; a state so a new injection reaches the running UI without rebuilding it.
     private var injected by mutableStateOf<List<String>?>(null)
@@ -157,6 +164,12 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
+    // Leaving the scan / review flow, rejecting, or a request for another wallet ends the pre-unlock at once.
+    LaunchedEffect(screen, session) {
+        val sess = session ?: return@LaunchedEffect
+        if (!screen.keepsUnlocked(sess.walletId)) lock()
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) { stops++; lock() } }
@@ -178,6 +191,13 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
 
     val home = { screen = if (store.isEmpty) Screen.Welcome else Screen.Tabs(Tab.WALLETS) }
 
+    /** Tells the user when the seed key could not be put into secure hardware on this device. */
+    fun warnIfNoHardware(w: Wallet) {
+        val p = w.seedStore.protection()
+        if (!p.hardware) error = "注意：系统报告 ${w.name} 的种子保护为「${p.label}」，没有确认的 StrongBox 或 TEE 硬件保护。" +
+            "取得 root 权限的攻击者更容易接触到加密密钥。建议只存放小额资产，或换用支持硬件密钥库的设备。"
+    }
+
     fun preUnlock(w: Wallet) = run {
         val started = stops
         val decrypt = withContext(Dispatchers.IO) { w.seedStore.decryptCipher() }
@@ -185,6 +205,8 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
         val seed = withContext(Dispatchers.Default) { store.loadSeed(w, cipher) }
         lock()
         if (stops != started) { seed.fill(0); throw RejectedException(backgrounded) }
+        // Left the scan tab meanwhile: the seed would not be wanted there.
+        if (screen != Screen.Tabs(Tab.SCAN)) { seed.fill(0); return@run }
         session = UnlockSession(w.id, seed, SystemClock::elapsedRealtime)
     }
 
@@ -245,6 +267,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                         val cipher = activity.authenticate(pending.cipher, "加密保存钱包", pinOnly = pinOnly)
                         withContext(Dispatchers.Default) { store.create(id, name, pending, cipher, seed, scheme, pinOnly) }
                         screen = Screen.Wallet(id)
+                        store.find(id)?.let(::warnIfNoHardware)
                     } finally {
                         seed.fill(0)
                     }
@@ -262,7 +285,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             onScanned = ::onScanned,
                             onError = { error = it; home() },
                         )
-                        Tab.SETTINGS -> SettingsTab(store.wallets.size, addressBook.size, history.size,
+                        Tab.SETTINGS -> SettingsTab(store.wallets, addressBook.size, history.size,
                             onClearAddressBook = { addressBook.clear(); revision++ }, onClearHistory = { history.clear(); revision++ })
                     }
                 }
@@ -308,6 +331,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                                 seed.fill(0)
                             }
                             screen = Screen.Wallet(w.id)
+                            store.find(w.id)?.let(::warnIfNoHardware)
                         }
                     },
                     onDelete = {

@@ -1,8 +1,5 @@
 package org.coldsol.signer.crypto
 
-import org.bouncycastle.crypto.digests.SHA512Digest
-import org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator
-import org.bouncycastle.crypto.params.KeyParameter
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.Normalizer
@@ -45,31 +42,43 @@ class Bip39(private val wordlist: List<String>) {
         }
         val checksumBits = bits.size / 33
         val entropy = ByteArray((bits.size - checksumBits) / 8)
-        for (i in entropy.indices) {
-            var byte = 0
-            for (b in 0 until 8) if (bits[i * 8 + b]) byte = byte or (1 shl (7 - b))
-            entropy[i] = byte.toByte()
+        var hash: ByteArray? = null
+        // The entropy is the secret itself: clear it and everything derived from it on every exit.
+        try {
+            for (i in entropy.indices) {
+                var byte = 0
+                for (b in 0 until 8) if (bits[i * 8 + b]) byte = byte or (1 shl (7 - b))
+                entropy[i] = byte.toByte()
+            }
+            val h = MessageDigest.getInstance("SHA-256").digest(entropy).also { hash = it }
+            for (i in 0 until checksumBits) {
+                val expected = (h[i / 8].toInt() shr (7 - i % 8)) and 1 == 1
+                if (bits[entropy.size * 8 + i] != expected) return "校验和错误：请检查单词拼写和顺序"
+            }
+            return null
+        } finally {
+            entropy.fill(0)
+            hash?.fill(0)
+            bits.fill(false)
         }
-        val hash = MessageDigest.getInstance("SHA-256").digest(entropy)
-        for (i in 0 until checksumBits) {
-            val expected = (hash[i / 8].toInt() shr (7 - i % 8)) and 1 == 1
-            if (bits[entropy.size * 8 + i] != expected) return "校验和错误：请检查单词拼写和顺序"
-        }
-        return null
     }
 
     fun fromEntropy(entropy: ByteArray): List<String> {
         require(entropy.size in setOf(16, 20, 24, 28, 32))
         val hash = MessageDigest.getInstance("SHA-256").digest(entropy)
-        val checksumBits = entropy.size * 8 / 32
-        val totalBits = entropy.size * 8 + checksumBits
-        fun bit(i: Int): Int =
-            if (i < entropy.size * 8) (entropy[i / 8].toInt() shr (7 - i % 8)) and 1
-            else (hash[(i - entropy.size * 8) / 8].toInt() shr (7 - (i - entropy.size * 8) % 8)) and 1
-        return (0 until totalBits / 11).map { w ->
-            var v = 0
-            for (b in 0 until 11) v = (v shl 1) or bit(w * 11 + b)
-            wordlist[v]
+        try {
+            val checksumBits = entropy.size * 8 / 32
+            val totalBits = entropy.size * 8 + checksumBits
+            fun bit(i: Int): Int =
+                if (i < entropy.size * 8) (entropy[i / 8].toInt() shr (7 - i % 8)) and 1
+                else (hash[(i - entropy.size * 8) / 8].toInt() shr (7 - (i - entropy.size * 8) % 8)) and 1
+            return (0 until totalBits / 11).map { w ->
+                var v = 0
+                for (b in 0 until 11) v = (v shl 1) or bit(w * 11 + b)
+                wordlist[v]
+            }
+        } finally {
+            hash.fill(0)
         }
     }
 
@@ -85,13 +94,18 @@ class Bip39(private val wordlist: List<String>) {
             Normalizer.normalize(input, Normalizer.Form.NFKD).lowercase().trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
 
         fun toSeed(words: List<String>, passphrase: String): ByteArray {
+            // Strings cannot be cleared on the JVM; the byte copies (the salt holds the passphrase) are, on every exit.
             val mnemonic = Normalizer.normalize(words.joinToString(" "), Normalizer.Form.NFKD).toByteArray(Charsets.UTF_8)
-            val salt = Normalizer.normalize("mnemonic$passphrase", Normalizer.Form.NFKD).toByteArray(Charsets.UTF_8)
-            val gen = PKCS5S2ParametersGenerator(SHA512Digest())
-            gen.init(mnemonic, salt, 2048)
-            val seed = (gen.generateDerivedParameters(512) as KeyParameter).key
-            mnemonic.fill(0)
-            return seed
+            try {
+                val salt = Normalizer.normalize("mnemonic$passphrase", Normalizer.Form.NFKD).toByteArray(Charsets.UTF_8)
+                try {
+                    return SecretHmac.pbkdf2Sha512(mnemonic, salt, 2048)
+                } finally {
+                    salt.fill(0)
+                }
+            } finally {
+                mnemonic.fill(0)
+            }
         }
     }
 }

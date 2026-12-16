@@ -132,7 +132,7 @@ private fun PreUnlockCard(wallets: List<Wallet>, unlocked: UnlockState?, onUnloc
 }
 
 @Composable
-fun SettingsTab(walletCount: Int, addressBookSize: Int, historySize: Int, onClearAddressBook: () -> Unit, onClearHistory: () -> Unit) {
+fun SettingsTab(wallets: List<Wallet>, addressBookSize: Int, historySize: Int, onClearAddressBook: () -> Unit, onClearHistory: () -> Unit) {
     Page("设置", bottomInset = false) {
         Label("已验证的收款人（地址簿）")
         InfoCard {
@@ -151,14 +151,31 @@ fun SettingsTab(walletCount: Int, addressBookSize: Int, historySize: Int, onClea
         Label("关于")
         InfoCard {
             Text("ColdSol ${BuildConfig.VERSION_NAME}", fontWeight = FontWeight.SemiBold)
-            Label("$walletCount 个钱包 · 无网络权限 · 种子由安全芯片加密")
+            Label("${wallets.size} 个钱包 · 无网络权限")
+            ProtectionSummary(wallets)
             Label("钱包的名称、派生路径、解锁方式和删除，在钱包页右上角的齿轮里。")
         }
     }
 }
 
+/** How the seeds on this device are really protected, as the Keystore reports it for each wallet. */
 @Composable
-fun WalletScreen(wallet: Wallet, onBack: () -> Unit, onConnect: () -> Unit, onAccount: (Account) -> Unit, onSettings: () -> Unit) {
+private fun ProtectionSummary(wallets: List<Wallet>) {
+    if (wallets.isEmpty()) return
+    val levels = remember(wallets.map { it.id }) { wallets.map { it.seedStore.protection() } }
+    val counts = levels.groupingBy { it }.eachCount()
+    Label("种子加密：" + counts.entries.joinToString("，") { (p, n) -> if (wallets.size == 1) p.label else "${p.label} ×$n" })
+    if (levels.any { !it.hardware }) Text("有钱包的种子没有确认的硬件保护，详见钱包页。", color = DangerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+fun WalletScreen(
+    wallet: Wallet,
+    onBack: () -> Unit,
+    onConnect: () -> Unit,
+    onAccount: (Account) -> Unit,
+    onSettings: () -> Unit,
+) {
     Page(wallet.name, onBack, actions = {
         IconButton(onClick = onSettings) { Icon(ColdIcons.Settings, contentDescription = "钱包设置") }
     }) {
@@ -256,17 +273,37 @@ fun WalletSettingsScreen(
         Label("签名时的身份验证")
         InfoCard {
             Text(if (wallet.pinOnly) "当前：仅锁屏 PIN" else "当前：指纹或锁屏 PIN")
-            Label("切换时会用新的安全芯片密钥重新加密种子，需要先后验证两次。")
+            Label("切换时会在系统密钥库中生成新密钥（优先 StrongBox 安全芯片，其次 TEE）重新加密种子，需要先后验证两次。")
         }
         OutlinedButton(onClick = { onChangeAuth(!wallet.pinOnly) }, modifier = Modifier.fillMaxWidth()) {
             Text(if (wallet.pinOnly) "改为允许指纹" else "改为仅锁屏 PIN")
         }
 
         Label("删除钱包")
-        Banner(Risk.DANGER, "删除后本机上这个钱包的加密种子会被清除，只能用助记词恢复。其他钱包不受影响。输入 DELETE（或“删除”）并验证身份以确认。")
+        Banner(Risk.DANGER, "删除后本机上这个钱包的加密种子会被清除，只能用备份恢复。其他钱包不受影响。")
+        BackupReminder(wallet)
+        Label("输入 DELETE（或“删除”）并验证身份以确认。")
         OutlinedTextField(confirmText, { confirmText = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedButton(onClick = onDelete, enabled = confirmText.trim().let { it == "DELETE" || it == "删除" }, modifier = Modifier.fillMaxWidth()) {
             Text("删除这个钱包")
         }
+    }
+}
+
+/**
+ * What a restore needs. The app never stores the BIP39 passphrase or whether one was used, so it says what to check
+ * instead: a different (or forgotten) passphrase, or another path scheme, silently gives other, empty addresses.
+ */
+@Composable
+private fun BackupReminder(wallet: Wallet) {
+    InfoCard {
+        Text("删除前确认你的备份", fontWeight = FontWeight.SemiBold)
+        Label("· 助记词：全部单词，顺序正确。")
+        Label("· BIP39 密码（第 25 个词）：如果创建时设置过，恢复时必须输入完全相同的密码（区分大小写、空格和符号）。密码不对或漏填不会报错，而是得到另一个空钱包。")
+        Label("· 派生路径：${wallet.scheme.label}。恢复时选择同一种路径。")
+        Label("· 恢复后请核对：")
+        if (wallet.accounts.isNotEmpty()) Mono("主指纹 ${wallet.fingerprint.toHex()}\n账户 1 ${wallet.accounts[0].address}")
+        else Mono("主指纹 ${wallet.fingerprint.toHex()}")
+        Label("一致才说明恢复的是同一个钱包。")
     }
 }
