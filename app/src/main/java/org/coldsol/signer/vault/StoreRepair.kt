@@ -17,6 +17,10 @@ internal fun SharedPreferences.commitOrRestore(block: SharedPreferences.Editor.(
     throw StorageException("数据未能写入本机存储（存储空间不足或出错），操作没有完成")
 }
 
+/** [commitOrRestore] for records nothing depends on: false instead of an exception when the write failed. */
+internal fun SharedPreferences.saved(block: SharedPreferences.Editor.() -> Unit): Boolean =
+    try { commitOrRestore(block); true } catch (_: StorageException) { false }
+
 @Suppress("UNCHECKED_CAST")
 private fun SharedPreferences.Editor.putValue(key: String, v: Any?) {
     when (v) {

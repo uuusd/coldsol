@@ -54,6 +54,8 @@ import org.coldsol.signer.vault.UnlockSession
 import org.coldsol.signer.vault.Wallet
 import org.coldsol.signer.vault.WalletStore
 
+private const val NOT_CLEARED = "记录没有清空：数据未能写入本机存储"
+
 private sealed class Screen {
     data object Welcome : Screen()
     data object AddWallet : Screen()
@@ -115,8 +117,12 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         // Android 11 has no setHideOverlayWindows: drop any touch that arrives while another window covers ours.
         window.decorView.filterTouchesWhenObscured = true
+        // Android 14+: only services declared as accessibility tools may read this window. The recovery words are
+        // hidden from every service on every version (see Modifier.secret).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            window.decorView.setAccessibilityDataSensitive(android.view.View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         injected = debugInjectedParts(intent)
-        val store = WalletStore(applicationContext)
+        val store = WalletStore.get(this)
         val addressBook = AddressBook(applicationContext)
         val history = RecipientHistory(applicationContext)
         val bip39 = Bip39(assets.open("bip39_english.txt").bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() })
@@ -276,7 +282,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             is Screen.Tabs -> Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     when (s.tab) {
-                        Tab.WALLETS -> WalletsTab(store.wallets, onOpen = { screen = Screen.Wallet(it.id) }, onAdd = { screen = Screen.AddWallet })
+                        Tab.WALLETS -> WalletsTab(store.wallets, store.damaged, onOpen = { screen = Screen.Wallet(it.id) }, onAdd = { screen = Screen.AddWallet })
                         Tab.SCAN -> ScanTab(
                             wallets = store.wallets,
                             unlocked = session?.takeIf { it.isActive }?.let { sess -> UnlockState(store.find(sess.walletId)?.name ?: "", secondsLeft) },
@@ -286,7 +292,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             onError = { error = it; home() },
                         )
                         Tab.SETTINGS -> SettingsTab(store.wallets, addressBook.size, history.size,
-                            onClearAddressBook = { addressBook.clear(); revision++ }, onClearHistory = { history.clear(); revision++ })
+                            onClearAddressBook = { if (!addressBook.clear()) error = NOT_CLEARED; revision++ }, onClearHistory = { if (!history.clear()) error = NOT_CLEARED; revision++ })
                     }
                 }
                 TabBar(s.tab) { screen = Screen.Tabs(it) }
@@ -308,7 +314,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                 WalletSettingsScreen(
                     wallet = w,
                     onBack = { screen = Screen.Wallet(w.id) },
-                    onRename = { name -> store.rename(w.id, name); revision++ },
+                    onRename = { name -> run { store.rename(w.id, name) } },
                     onChangeScheme = { scheme ->
                         run {
                             val decrypt = withContext(Dispatchers.IO) { w.seedStore.decryptCipher() }
@@ -325,7 +331,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
                             val seed = store.loadSeed(w, current)
                             try {
                                 val pending = withContext(Dispatchers.IO) { w.seedStore.newEncryptCipher(pinOnly) }
-                                val cipher = activity.authenticate(pending.cipher, if (pinOnly) "用锁屏 PIN 确认" else "确认新的解锁方式", w.name, pinOnly)
+                                val cipher = activity.authenticate(pending.cipher, if (pinOnly) "用锁屏密码确认" else "确认新的解锁方式", w.name, pinOnly)
                                 withContext(Dispatchers.Default) { store.rekey(w, pending, cipher, seed, pinOnly) }
                             } finally {
                                 seed.fill(0)

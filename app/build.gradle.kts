@@ -19,8 +19,8 @@ android {
         applicationId = "org.coldsol.signer"
         minSdk = 30
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.6.2"
+        versionCode = 16
+        versionName = "0.6.4"
     }
 
     signingConfigs {

@@ -14,12 +14,11 @@ class RecipientHistory(context: Context) {
     /** Returns false when the write did not reach the disk. */
     fun remember(recipients: Collection<String>): Boolean {
         if (recipients.isEmpty()) return true
-        val edit = prefs.edit()
-        recipients.distinct().forEach { a -> edit.putInt(a, prefs.getInt(a, 0) + 1) }
-        return edit.commit()
+        return prefs.saved { recipients.distinct().forEach { a -> putInt(a, prefs.getInt(a, 0) + 1) } }
     }
 
-    fun clear() { prefs.edit().clear().commit() }
+    /** False when the records could not be cleared; they are then still shown. */
+    fun clear(): Boolean = prefs.saved { clear() }
 
     val size: Int get() = prefs.all.size
 }

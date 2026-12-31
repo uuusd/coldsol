@@ -122,7 +122,9 @@ Solflare's native staking (staking SOL with a chosen validator) is parsed instru
 | Screenshot protection | Global `FLAG_SECURE`: no screenshots, no screen recording, no thumbnail in Recents |
 | No backups | `allowBackup=false`; cloud-backup and device-transfer rules exclude all data |
 | Pre-signing checks | Master fingerprint must match; path must be a synced account; this account must be a signer of the transaction; transactions are parsed strictly (trailing bytes are rejected); anything that cannot be parsed as a transaction is refused — no blind signing |
-| Keyboard | The mnemonic field uses a password-type keyboard with suggestions and learning disabled |
+| Keyboard | Recovery words and the BIP39 passphrase are typed on an in-app keyboard, never through the system input method |
+| Accessibility | The recovery words, the BIP39 passphrase and the in-app keyboard are hidden from accessibility services, so a screen reader cannot be used to enter or read them |
+| Record checksum | The stored public record of a wallet has a checksum: after accidental damage its addresses are no longer shown. This does not stop an attacker who can rewrite app data |
 
 ## Known limitations
 

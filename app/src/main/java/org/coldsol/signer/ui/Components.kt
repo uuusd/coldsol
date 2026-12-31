@@ -44,6 +44,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.coldsol.signer.solana.Risk
@@ -193,6 +195,12 @@ fun Mono(text: String, highlight: Boolean = false, groupAddresses: Boolean = tru
         fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
     )
 }
+
+/**
+ * For recovery words, the passphrase and the keys that type them: accessibility services (which any app may offer) get
+ * [description] instead of the content. The cost is that a screen reader cannot be used to enter or read them.
+ */
+fun Modifier.secret(description: String): Modifier = clearAndSetSemantics { contentDescription = description }
 
 @Composable
 fun Label(text: String) {

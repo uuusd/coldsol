@@ -73,8 +73,9 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
     ) {
         if (summary != null) {
             if (!summary.usesDurableNonce) ExpiryTimer()
-            SummaryCard(summary, manual)
+            // Warnings first: below several payments they would start off screen.
             RiskLines(summary)
+            SummaryCard(summary, manual)
             Small("$walletName · ${review.account.label} · 最高手续费 ${Describer.lamportsToSol(summary.estimatedMaxFeeLamports)} SOL · ${summary.instructions.size} 条指令")
         } else {
             review as Review.OffchainMessage

@@ -63,10 +63,11 @@ fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-fun WalletsTab(wallets: List<Wallet>, onOpen: (Wallet) -> Unit, onAdd: () -> Unit) {
+fun WalletsTab(wallets: List<Wallet>, damaged: Int, onOpen: (Wallet) -> Unit, onAdd: () -> Unit) {
     Page("钱包", bottomInset = false, actions = {
         IconButton(onClick = onAdd) { Icon(ColdIcons.Add, contentDescription = "添加钱包") }
     }) {
+        if (damaged > 0) Banner(Risk.DANGER, "有 $damaged 个钱包的本机记录损坏或不完整，已停止显示它的地址，以免收款到错误地址。数据没有删除。请用助记词重新导入，并核对账户 1 的地址。")
         wallets.forEach { w ->
             ListCard {
                 ListRow(
@@ -185,7 +186,7 @@ fun WalletScreen(
                 Column {
                     Text(wallet.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Label("主指纹 ${wallet.fingerprint.toHex()}")
-                    Label("${wallet.scheme.label} · ${if (wallet.pinOnly) "仅 PIN" else "指纹或 PIN"}")
+                    Label("${wallet.scheme.label} · ${if (wallet.pinOnly) "仅锁屏密码" else "指纹等生物识别，或锁屏密码"}")
                     val protection = remember(wallet.id) { wallet.seedStore.protection() }
                     if (protection.hardware) Label(protection.label)
                     else Text(protection.label, color = DangerColor, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -272,11 +273,11 @@ fun WalletSettingsScreen(
 
         Label("签名时的身份验证")
         InfoCard {
-            Text(if (wallet.pinOnly) "当前：仅锁屏 PIN" else "当前：指纹或锁屏 PIN")
+            Text(if (wallet.pinOnly) "当前：仅锁屏密码（PIN、图案或密码）" else "当前：指纹等生物识别，或锁屏密码")
             Label("切换时会在系统密钥库中生成新密钥（优先 StrongBox 安全芯片，其次 TEE）重新加密种子，需要先后验证两次。")
         }
         OutlinedButton(onClick = { onChangeAuth(!wallet.pinOnly) }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (wallet.pinOnly) "改为允许指纹" else "改为仅锁屏 PIN")
+            Text(if (wallet.pinOnly) "改为允许生物识别" else "改为仅锁屏密码")
         }
 
         Label("删除钱包")

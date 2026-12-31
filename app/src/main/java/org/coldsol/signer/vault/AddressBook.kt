@@ -20,12 +20,11 @@ class AddressBook(context: Context) {
     /** Returns false when the write did not reach the disk. */
     fun remember(entries: Map<String, KnownAta>): Boolean {
         if (entries.isEmpty()) return true
-        val edit = prefs.edit()
-        entries.forEach { (ata, k) -> edit.putString(ata, "${k.owner}|${k.mint}|${k.tokenProgram}") }
-        return edit.commit()
+        return prefs.saved { entries.forEach { (ata, k) -> putString(ata, "${k.owner}|${k.mint}|${k.tokenProgram}") } }
     }
 
-    fun clear() { prefs.edit().clear().commit() }
+    /** False when the records could not be cleared; they are then still shown. */
+    fun clear(): Boolean = prefs.saved { clear() }
 
     val size: Int get() = prefs.all.size
 }

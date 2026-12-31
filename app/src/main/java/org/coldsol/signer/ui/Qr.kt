@@ -178,6 +178,7 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                 val providerFuture = ProcessCameraProvider.getInstance(ctx)
                 providerFuture.addListener({
                     if (executor.isShutdown) return@addListener
+                    try {
                     val provider = providerFuture.get()
                     cameraProvider = provider
                     val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
@@ -225,6 +226,11 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                     }
                     provider.unbindAll()
                     camera = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    } catch (e: Exception) {
+                        // No back camera, camera disabled or in use: say so instead of crashing or showing a black box.
+                        done = true
+                        onError("无法打开后置相机。请确认没有其他应用占用相机、系统没有禁用相机，然后重试。（${e.javaClass.simpleName}）")
+                    }
                 }, ContextCompat.getMainExecutor(ctx))
                 view
             },
