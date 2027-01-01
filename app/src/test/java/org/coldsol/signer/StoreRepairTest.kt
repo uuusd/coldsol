@@ -44,7 +44,7 @@ class StoreRepairTest {
 
     @Test fun failedCommitRestoresMemory() {
         val p = FakePrefs()
-        p.map["ids"] = "aaaaaaaa"; p.map["aaaaaaaa.name"] = "钱包 1"; p.map["aaaaaaaa.pin_only"] = false
+        p.map["ids"] = "aaaaaaaa"; p.map["aaaaaaaa.name"] = "Wallet 1"; p.map["aaaaaaaa.pin_only"] = false
         val before = HashMap(p.map)
         p.failCommits = 1
         try {
@@ -52,8 +52,8 @@ class StoreRepairTest {
             fail("no exception")
         } catch (_: StorageException) {}
         assertEquals(before, p.map)
-        p.commitOrRestore { putString("aaaaaaaa.name", "新") }
-        assertEquals("新", p.map["aaaaaaaa.name"])
+        p.commitOrRestore { putString("aaaaaaaa.name", "\u65b0") }
+        assertEquals("\u65b0", p.map["aaaaaaaa.name"])
     }
 
     /** A device: seed files and key aliases by id; wiping removes both. */

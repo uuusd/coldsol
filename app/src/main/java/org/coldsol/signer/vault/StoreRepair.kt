@@ -14,7 +14,7 @@ internal fun SharedPreferences.commitOrRestore(block: SharedPreferences.Editor.(
     all.keys.filter { it !in before }.forEach { undo.remove(it) }
     before.forEach { (k, v) -> undo.putValue(k, v) }
     undo.commit()
-    throw StorageException("数据未能写入本机存储（存储空间不足或出错），操作没有完成")
+    throw StorageException("The data could not be written to storage (no space or an error). The operation was not completed")
 }
 
 /** [commitOrRestore] for records nothing depends on: false instead of an exception when the write failed. */
@@ -180,7 +180,7 @@ object StoreRepair {
             try {
                 prefs.commitOrRestore {
                     putBoolean("$id.legacy", true)
-                    putString("$id.name", prefs.getString("$id.name", null) ?: "钱包 1")
+                    putString("$id.name", prefs.getString("$id.name", null) ?: "Wallet 1")
                     putString("$id.fp", fp)
                     putString("$id.scheme", old.getString("scheme", PathScheme.BIP44_CHANGE.name))
                     putString("$id.pubkeys", old.getString("pubkeys", ""))

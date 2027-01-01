@@ -11,12 +11,12 @@ object CborGuard {
 
     fun check(b: ByteArray) {
         val end = item(b, 0, 0)
-        require(end == b.size) { "CBOR 数据后有多余字节" }
+        require(end == b.size) { "Trailing bytes after the CBOR data" }
     }
 
     private fun item(b: ByteArray, pos: Int, depth: Int): Int {
-        require(depth <= MAX_DEPTH) { "CBOR 嵌套过深" }
-        require(pos < b.size) { "CBOR 数据被截断" }
+        require(depth <= MAX_DEPTH) { "CBOR is nested too deeply" }
+        require(pos < b.size) { "CBOR data is truncated" }
         val ib = b[pos].toInt() and 0xff
         val major = ib ushr 5
         val info = ib and 0x1f
@@ -25,25 +25,25 @@ object CborGuard {
             info < 24 -> info.toLong()
             info in 24..27 -> {
                 val n = 1 shl (info - 24)
-                require(p + n <= b.size) { "CBOR 数据被截断" }
+                require(p + n <= b.size) { "CBOR data is truncated" }
                 var v = 0L
                 for (i in 0 until n) v = (v shl 8) or (b[p + i].toLong() and 0xff)
                 p += n
                 v
             }
-            else -> throw IllegalArgumentException("不支持的 CBOR 编码（保留值或不定长）")
+            else -> throw IllegalArgumentException("Unsupported CBOR encoding (reserved value or indefinite length)")
         }
         val remaining = (b.size - p).toLong()
         return when (major) {
             0, 1 -> p
             2, 3 -> {
-                require(arg in 0..remaining) { "CBOR 声明的长度超出数据" }
+                require(arg in 0..remaining) { "The length declared in the CBOR exceeds the data" }
                 p + arg.toInt()
             }
             4, 5 -> {
                 val count = if (major == 5) arg * 2 else arg
                 // Every element takes at least one byte, so a count beyond the remaining bytes is a lie.
-                require(arg in 0..remaining && count <= remaining) { "CBOR 声明的元素数超出数据" }
+                require(arg in 0..remaining && count <= remaining) { "The element count declared in the CBOR exceeds the data" }
                 var q = p
                 repeat(count.toInt()) { q = item(b, q, depth + 1) }
                 q
@@ -52,14 +52,14 @@ object CborGuard {
                 // Keystone tags only byte strings (uuid) and maps (hdkey, keypath, coin info). The CBOR library shares
                 // one instance of true/false/null process-wide and would attach a tag to that singleton, corrupting every
                 // later encoding, so a tag on anything else is refused.
-                require(p < b.size) { "CBOR 数据被截断" }
+                require(p < b.size) { "CBOR data is truncated" }
                 val target = (b[p].toInt() and 0xff) ushr 5
-                require(target == 2 || target == 5) { "CBOR 标签用在了不支持的类型上" }
+                require(target == 2 || target == 5) { "CBOR tag on an unsupported type" }
                 item(b, p, depth + 1)
             }
             else -> {
                 // Simple values and floats: info 20-23 are false/true/null/undefined, 24 one extra byte, 25-27 floats.
-                require(info <= 27) { "不支持的 CBOR 简单值" }
+                require(info <= 27) { "Unsupported CBOR simple value" }
                 p
             }
         }

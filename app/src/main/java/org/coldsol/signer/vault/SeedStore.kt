@@ -59,7 +59,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
 
     fun save(pending: PendingKey, authenticatedCipher: Cipher, seed: ByteArray) {
         // The file must never be rewritten under the slot it already uses: its key would be deleted below.
-        check(runCatching { currentSlot() }.getOrNull() != pending.slot) { "密钥槽位已经变化，操作没有完成，请重试" }
+        check(runCatching { currentSlot() }.getOrNull() != pending.slot) { "The key slot has changed, so the operation was not completed. Please try again" }
         val ct = authenticatedCipher.doFinal(seed)
         val iv = authenticatedCipher.iv
         val tmp = File(file.parentFile, file.name + ".tmp")
@@ -69,7 +69,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
             out.write(byteArrayOf(VERSION, pending.slot.toByte(), iv.size.toByte()) + iv + ct)
             out.fd.sync()
         }
-        if (!tmp.renameTo(file)) throw IllegalStateException("无法写入种子文件")
+        if (!tmp.renameTo(file)) throw IllegalStateException("The seed file could not be written")
         syncDirectory(file.parentFile!!)
         keyStore().deleteEntry(alias(1 - pending.slot))
     }
@@ -98,7 +98,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
         val blob = readBlob()
         val start = 3 + blob[2].toInt()
         return try { authenticatedCipher.doFinal(blob, start, blob.size - start) }
-        catch (e: AEADBadTagException) { throw UnavailableException("加密的种子文件已损坏，无法解密。请在钱包设置里删除这个钱包，再用助记词重新导入。") }
+        catch (e: AEADBadTagException) { throw UnavailableException("The encrypted seed file is damaged and cannot be decrypted. Delete this wallet in its settings, then import the recovery words again.") }
     }
 
     fun wipe() {
@@ -119,10 +119,10 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     }.getOrNull()
 
     enum class Protection(val label: String, val hardware: Boolean) {
-        STRONGBOX("StrongBox 安全芯片加密", true),
-        TEE("TEE 可信执行环境加密", true),
-        SOFTWARE("软件密钥库加密（没有硬件保护）", false),
-        UNKNOWN("加密密钥的安全级别未知", false),
+        STRONGBOX("encrypted by the StrongBox secure element", true),
+        TEE("encrypted in the TEE (trusted execution environment)", true),
+        SOFTWARE("encrypted by a software keystore (no hardware protection)", false),
+        UNKNOWN("security level of the encryption key unknown", false),
     }
 
     /**
@@ -151,9 +151,9 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     private fun currentSlot(): Int = readBlob()[1].toInt()
 
     private fun readBlob(): ByteArray {
-        if (!file.exists()) throw UnavailableException("种子文件不存在")
+        if (!file.exists()) throw UnavailableException("The seed file does not exist")
         val blob = file.readBytes()
-        if (!wellFormed(blob)) throw UnavailableException("加密的种子文件已损坏，这个钱包不能再签名。请用助记词重新导入，会自动修复这个钱包。")
+        if (!wellFormed(blob)) throw UnavailableException("The encrypted seed file is damaged and this wallet can no longer sign. Import the recovery words again to repair it automatically.")
         return blob
     }
 
@@ -187,7 +187,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     private fun alias(slot: Int) = "$aliasPrefix-$slot"
 
     companion object {
-        private const val KEY_GONE = "系统密钥已失效（可能取消过锁屏），这个钱包不能再签名。请用助记词重新导入，会自动修复这个钱包。"
+        private const val KEY_GONE = "The system key is no longer valid (the screen lock may have been removed) and this wallet can no longer sign. Import the recovery words again to repair it automatically."
         private const val VERSION: Byte = 2
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 

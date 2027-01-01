@@ -21,7 +21,7 @@ import org.junit.Test
 class AuditRound3Test {
     private val accounts = AccountDeriver.derive(Bip39.toSeed(ABANDON, ""), PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val friend = Base58.decode("5omQJtDUHA3gMFdHEQg1zZSvcBUVzey5WaKWYRmqF1Vj")
     private val usdc = Base58.decode("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
     private val token = Base58.decode(Programs.TOKEN)
@@ -71,7 +71,7 @@ class AuditRound3Test {
         val tx = TestTx(listOf(me), writableUnsigned = listOf(stake), readonlyUnsigned = listOf(stakeProg))
             .ix(Programs.STAKE, listOf(stake), data).build()
         val s = describe(tx)
-        assertTrue(s.instructions.single().fields.any { it.label == "锁定至" && it.value.contains("超出可显示范围") })
+        assertTrue(s.instructions.single().fields.any { it.label == "Locked until" && it.value.contains("outside the displayable range") })
     }
 
     @Test fun lockupHeldByAStrangerIsDanger() {
@@ -86,7 +86,7 @@ class AuditRound3Test {
         val acct = ByteArray(32) { 5 }
         val tx = TestTx(listOf(me), writableUnsigned = listOf(acct), readonlyUnsigned = listOf(usdc, token))
             .ix(Programs.TOKEN, listOf(acct, usdc), byteArrayOf(18) + friend).build()
-        assertEquals(Base58.encode(friend), describe(tx).instructions.single().fields.first { it.label == "所有者" }.value)
+        assertEquals(Base58.encode(friend), describe(tx).instructions.single().fields.first { it.label == "Owner" }.value)
     }
 
     @Test fun unlockSessionSignsOnceAndExpires() {

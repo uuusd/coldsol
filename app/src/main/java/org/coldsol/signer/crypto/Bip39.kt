@@ -32,9 +32,9 @@ class Bip39(private val wordlist: List<String>) {
 
     /** Returns null when valid, otherwise a human readable reason. */
     fun validate(words: List<String>): String? {
-        if (words.size !in VALID_LENGTHS) return "助记词必须是 12/15/18/21/24 个单词（当前 ${words.size} 个）"
+        if (words.size !in VALID_LENGTHS) return "The recovery phrase must have 12/15/18/21/24 words (now ${words.size})"
         val unknown = words.filterNot { it in index }
-        if (unknown.isNotEmpty()) return "不在 BIP39 词表中: ${unknown.joinToString(", ")}"
+        if (unknown.isNotEmpty()) return "Not in the BIP39 word list: ${unknown.joinToString(", ")}"
         val bits = BooleanArray(words.size * 11)
         words.forEachIndexed { w, word ->
             val v = index.getValue(word)
@@ -53,7 +53,7 @@ class Bip39(private val wordlist: List<String>) {
             val h = MessageDigest.getInstance("SHA-256").digest(entropy).also { hash = it }
             for (i in 0 until checksumBits) {
                 val expected = (h[i / 8].toInt() shr (7 - i % 8)) and 1 == 1
-                if (bits[entropy.size * 8 + i] != expected) return "校验和错误：请检查单词拼写和顺序"
+                if (bits[entropy.size * 8 + i] != expected) return "Wrong checksum: check the spelling and order of the words"
             }
             return null
         } finally {

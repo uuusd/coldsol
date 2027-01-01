@@ -7,8 +7,8 @@ import org.junit.Test
 
 class FormatTest {
     @Test fun groupsAddressesOnly() {
-        val s = formatAddresses("HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk（本钱包 账户 1）", Color.Red)
-        assertEquals("HAgk 14Jp MQLg t6rV gv7c BQFJ WFto 5Dqx i472 uT3D Kpqk（本钱包 账户 1）", s.text)
+        val s = formatAddresses("HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk (this wallet Account 1)", Color.Red)
+        assertEquals("HAgk 14Jp MQLg t6rV gv7c BQFJ WFto 5Dqx i472 uT3D Kpqk (this wallet Account 1)", s.text)
         assertEquals(2, s.spanStyles.size)
         assertEquals("1.234 SOL", formatAddresses("1.234 SOL", Color.Red).text)
         assertEquals("USDC  EPjF Wdd5 Aufq SSqe M2qN 1xzy bapC 8G4w EGGk ZwyT Dt1v",

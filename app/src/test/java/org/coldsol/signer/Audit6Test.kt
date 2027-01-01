@@ -19,7 +19,7 @@ class Audit6Test {
     private val seed = Bip39.toSeed(ABANDON, "")
     private val accounts = AccountDeriver.derive(seed, PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val tokenAccount = ByteArray(32) { 3 }
     private val delegate = ByteArray(32) { 9 }
     private val friend = ByteArray(32) { 5 }
@@ -186,12 +186,12 @@ class Audit6Test {
         val own = describe(TestTx(listOf(me), writableUnsigned = listOf(ata(me), ata(friendWallet)), readonlyUnsigned = listOf(usdc, token))
             .ix(Programs.TOKEN, listOf(ata(friendWallet), usdc, ata(me), me), transferChecked))
         val labels = own.instructions.flatMap { it.fields }.map { it.label }
-        assertTrue("收款钱包（地址匹配）" in labels)
+        assertTrue("Recipient wallet (address match)" in labels)
         assertTrue(labels.none { it.contains("✓") })
         val t22 = Base58.decode(Programs.TOKEN_2022)
         val proven = describe(TestTx(listOf(me), writableUnsigned = listOf(ata22(me), tokenAccount), readonlyUnsigned = listOf(usdc, t22))
             .ix(Programs.TOKEN_2022, listOf(tokenAccount, usdc, ata22(me), me), transferChecked))
-        assertTrue(proven.instructions.flatMap { it.fields }.any { it.label == "收款钱包 ✓" })
+        assertTrue(proven.instructions.flatMap { it.fields }.any { it.label == "Recipient wallet ✓" })
     }
 
     /** SOL-R1 (round 4): a Token-2022 instruction (transfer hook) or ATA RecoverNested in between voids the proof. */

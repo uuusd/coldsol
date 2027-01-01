@@ -30,7 +30,7 @@ class Message(
             val numRequired: Int
             if (first and 0x80 != 0) {
                 version = first and 0x7f
-                if (version != 0) throw IllegalArgumentException("不支持的交易版本 v$version")
+                if (version != 0) throw IllegalArgumentException("Unsupported transaction version v$version")
                 numRequired = r.u8()
             } else {
                 version = null
@@ -50,18 +50,18 @@ class Message(
                 val w = IntArray(r.compactU16()) { r.u8() }
                 Lookup(table, w, IntArray(r.compactU16()) { r.u8() })
             } else emptyList()
-            if (r.remaining != 0) throw IllegalArgumentException("交易数据末尾有多余字节")
+            if (r.remaining != 0) throw IllegalArgumentException("Trailing bytes after the transaction data")
 
             val msg = Message(version, numRequired, roSigned, roUnsigned, keys, blockhash, instructions, lookups)
-            require(numRequired in 1..keys.size) { "签名者数量无效" }
+            require(numRequired in 1..keys.size) { "Invalid number of signers" }
             // A transaction (signature count, signatures, message) must fit in one 1232-byte packet.
-            require(1 + 64 * numRequired + data.size <= MAX_TRANSACTION_BYTES) { "交易超过 $MAX_TRANSACTION_BYTES 字节的大小上限" }
-            require(msg.totalAccounts <= 256) { "账户数量超过 256" }
-            require(roSigned < numRequired) { "只读签名者数量无效" }
-            require(roUnsigned <= keys.size - numRequired) { "只读账户数量无效" }
+            require(1 + 64 * numRequired + data.size <= MAX_TRANSACTION_BYTES) { "The transaction exceeds the size limit of $MAX_TRANSACTION_BYTES bytes" }
+            require(msg.totalAccounts <= 256) { "More than 256 accounts" }
+            require(roSigned < numRequired) { "Invalid number of read-only signers" }
+            require(roUnsigned <= keys.size - numRequired) { "Invalid number of read-only accounts" }
             for (ix in instructions) {
-                require(ix.programIdIndex in 1 until keys.size) { "程序 ID 索引无效" }
-                require(ix.accounts.all { it < msg.totalAccounts }) { "账户索引越界" }
+                require(ix.programIdIndex in 1 until keys.size) { "Invalid program ID index" }
+                require(ix.accounts.all { it < msg.totalAccounts }) { "Account index out of bounds" }
             }
             return msg
         }
@@ -73,12 +73,12 @@ internal class Reader(private val data: ByteArray) {
     val remaining: Int get() = data.size - pos
 
     fun u8(): Int {
-        if (pos >= data.size) throw IllegalArgumentException("交易数据被截断")
+        if (pos >= data.size) throw IllegalArgumentException("The transaction data is truncated")
         return data[pos++].toInt() and 0xff
     }
 
     fun bytes(n: Int): ByteArray {
-        if (n < 0 || n > remaining) throw IllegalArgumentException("交易数据被截断")
+        if (n < 0 || n > remaining) throw IllegalArgumentException("The transaction data is truncated")
         return data.copyOfRange(pos, pos + n).also { pos += n }
     }
 
@@ -88,12 +88,12 @@ internal class Reader(private val data: ByteArray) {
             val b = u8()
             value = value or ((b and 0x7f) shl (7 * i))
             if (b and 0x80 == 0) {
-                if (i > 0 && b == 0) throw IllegalArgumentException("compact-u16 编码不规范")
+                if (i > 0 && b == 0) throw IllegalArgumentException("Non-canonical compact-u16 encoding")
                 // The third byte carries only bits 14–15.
-                if (i == 2 && b > 0x03) throw IllegalArgumentException("compact-u16 超出 16 位")
+                if (i == 2 && b > 0x03) throw IllegalArgumentException("compact-u16 exceeds 16 bits")
                 return value
             }
         }
-        throw IllegalArgumentException("compact-u16 过长")
+        throw IllegalArgumentException("compact-u16 is too long")
     }
 }

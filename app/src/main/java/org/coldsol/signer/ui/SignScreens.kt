@@ -71,7 +71,7 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
     var details by remember { mutableStateOf(risk == Risk.DANGER) }
 
     Page(
-        if (summary != null) "审阅交易" else "审阅消息签名",
+        if (summary != null) "Review transaction" else "Review message signing",
         onReject,
         bottomBar = { SignBar(mustSee, risk, needsAck, acknowledged, { acknowledged = it }, preUnlocked, onReject) { onSign(manual.toMap()) } },
     ) {
@@ -80,27 +80,27 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
             // Warnings first: below several payments they would start off screen.
             RiskLines(summary)
             SummaryCard(summary, manual, mustSee)
-            Small("$walletName · ${review.account.label} · 最高手续费 ${Describer.lamportsToSol(summary.estimatedMaxFeeLamports)} SOL · ${summary.instructions.size} 条指令")
+            Small("$walletName · ${review.account.label} · maximum fee ${Describer.lamportsToSol(summary.estimatedMaxFeeLamports)} SOL · ${summary.instructions.size} instruction(s)")
         } else {
             review as Review.OffchainMessage
-            Banner(Risk.WARN, "这是消息签名（不是交易）。只签署你能读懂且信任其来源的消息。")
-            if (review.binary) Banner(Risk.DANGER, "消息不是可读文本，无法判断它的含义。除非你确切知道这串数据是什么，否则不要签名。")
+            Banner(Risk.WARN, "This signs a message (not a transaction). Sign only messages you can read and whose origin you trust.")
+            if (review.binary) Banner(Risk.DANGER, "The message is not readable text, so its meaning cannot be judged. Do not sign unless you know exactly what this data is.")
             review.header?.let { header ->
                 InfoCard {
-                    Label("标准链下消息头")
+                    Label("Standard off-chain message header")
                     header.forEach { (k, v) -> Label(k); Mono(v, groupAddresses = false, fontSize = SmallSize) }
                 }
             }
             InfoCard {
-                Label((if (review.text != null) "消息内容" else "消息内容（非文本，十六进制）") + " · 签名覆盖全部 ${review.size} 字节")
+                Label((if (review.text != null) "Message" else "Message (not text, hexadecimal)") + " · the signature covers all ${review.size} bytes")
                 Mono(review.text ?: review.hex, groupAddresses = false, fontSize = AddressSize)
             }
             Small("$walletName · ${review.account.label}")
         }
-        review.origin?.let { Small("请求来源（由联网端声明，不可信）: ${Describer.visible(it)}") }
+        review.origin?.let { Small("Request origin (declared by the online device, not trustworthy): ${Describer.visible(it)}") }
 
         TextButton(onClick = { details = !details }, modifier = Modifier.padding(0.dp)) {
-            Text(if (details) "收起明细 ▲" else "查看全部明细 ▼", fontSize = 13.sp)
+            Text(if (details) "Hide details ▲" else "Show all details ▼", fontSize = 13.sp)
         }
         if (details) Details(review, summary)
     }
@@ -126,20 +126,20 @@ private fun ColumnScope.SignBar(
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onAck(!acknowledged) }) {
                 Checkbox(checked = acknowledged, onCheckedChange = onAck)
                 Text(
-                    if (risk == Risk.DANGER) "我已核对，理解上面的风险提示" else "无法离线核对收款人，我已通过其他方式确认",
+                    if (risk == Risk.DANGER) "I have checked this and understand the warnings above" else "The recipient cannot be checked offline; I have confirmed it in another way",
                     color = if (risk == Risk.DANGER) DangerColor else WarnColor, fontSize = 13.sp,
                 )
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("拒绝") }
-            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("还有 ${mustSee.left} 项没看到，点此查看") }
+            OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject") }
+            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("${mustSee.left} not seen yet, tap to view") }
             else Button(
                 onClick = onSign,
                 enabled = !needsAck || acknowledged,
                 colors = if (risk == Risk.DANGER) ButtonDefaults.buttonColors(containerColor = DangerColor) else ButtonDefaults.buttonColors(),
                 modifier = Modifier.weight(2f),
-            ) { Text(if (preUnlocked) "签名（已预先解锁）" else "验证身份并签名") }
+            ) { Text(if (preUnlocked) "Sign (already unlocked)" else "Authenticate and sign") }
         }
     }
 }
@@ -152,7 +152,7 @@ private fun ExpiryTimer() {
     val color = when { seconds >= 75 -> DangerColor; seconds >= 45 -> WarnColor; else -> Green }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LinearProgressIndicator(progress = { (seconds / 90f).coerceAtMost(1f) }, color = color, modifier = Modifier.weight(1f))
-        Text(if (seconds < 90) "${seconds}s / ~90s" else "可能已失效，请在 Solflare 重新发起", color = color, fontSize = SmallSize)
+        Text(if (seconds < 90) "${seconds}s / ~90s" else "It may have expired; create it again in Solflare", color = color, fontSize = SmallSize)
     }
 }
 
@@ -166,15 +166,15 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>, must
         val creations = s.accountCreations
         if (payments.isEmpty() && !s.freezesAssets && unexplained.isEmpty()) {
             // Creating a token account spends the payer's SOL on rent: never call that "nothing leaves".
-            Text(if (creations.isEmpty()) "不转出资产" else "不转出代币，但可能支付建户租金", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString("、"))
+            Text(if (creations.isEmpty()) "No assets leave" else "No tokens leave, but account rent may be paid", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString(", "))
         }
         payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual, i, mustSee) }
         if (unexplained.isNotEmpty()) {
             if (payments.isNotEmpty()) HorizontalDivider()
-            Text(if (payments.isEmpty() && !s.freezesAssets) "无法确定资产影响" else "另有无法确定影响的操作",
+            Text(if (payments.isEmpty() && !s.freezesAssets) "Effect on assets cannot be determined" else "Also contains operations whose effect cannot be determined",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
-            Small(unexplained.map { it.title }.distinct().joinToString("、"))
+            Small(unexplained.map { it.title }.distinct().joinToString(", "))
             // The fields that decide the effect (delegate, amount, new authority, program) belong on the first screen.
             unexplained.flatMap { v -> v.fields.filter { it.highlight } }.distinctBy { it.label to it.value }.forEachIndexed { i, f ->
                 Label(f.label)
@@ -183,25 +183,25 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>, must
         }
         if (s.freezesAssets) {
             if (payments.isNotEmpty()) HorizontalDivider()
-            Text("冻结资产", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
-            Small(s.instructions.filter { it.freezes }.map { it.title }.distinct().joinToString("、"))
+            Text("Freezes assets", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
+            Small(s.instructions.filter { it.freezes }.map { it.title }.distinct().joinToString(", "))
         }
         creations.forEachIndexed { i, c ->
             HorizontalDivider()
-            Text("新建代币账户", fontWeight = FontWeight.SemiBold)
-            Label("账户所有者")
+            Text("New token account", fontWeight = FontWeight.SemiBold)
+            Label("Account owner")
             Mono(c.owner, fontSize = AddressSize, modifier = mustSee.mark("owner $i"))
-            Label("付款方")
+            Label("Payer")
             Mono(c.payer, fontSize = AddressSize)
-            Small(RENT_NOTE + if (c.idempotent) "；已存在则不收取。" else "；账户已存在时这笔交易会失败。")
+            Small(RENT_NOTE + if (c.idempotent) "; nothing is charged if it exists." else "; the transaction fails if the account already exists.")
         }
     }
 }
 
-private val COMPUTE_TITLES = setOf("计算单元上限", "优先费单价", "计算预算设置")
+private val COMPUTE_TITLES = setOf("Compute unit limit", "Priority fee price", "Compute budget setting")
 
 /** Classic SPL Token accounts can be handed to a new owner; an ATA address only says who it was created for. */
-private const val OWNER_MAY_CHANGE = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者。"
+private const val OWNER_MAY_CHANGE = "The owner of a classic SPL Token account can be changed; its current owner cannot be confirmed offline."
 
 @Composable
 private fun muted() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
@@ -212,22 +212,22 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>, in
     val seen = mustSee.mark("to $index")
     val check = v.recipientCheck
     val matched = check?.let { manual[it.destination] }?.owner
-    Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Text("Send ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     when {
         h.alert != null -> {
             Mono(h.to, fontSize = AddressSize, modifier = seen)
             Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
-        h.status == RecipientStatus.SELF && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("地址匹配：收款账户是本钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE", muted()) }
-        h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ 本机自己的账户", Green) }
-        h.status == RecipientStatus.PROVEN && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("地址匹配：收款账户是这个钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE 请逐字核对钱包地址", muted()); History(h) }
-        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ 已离线核对：收款账户属于这个钱包（本交易中先创建/校验了该账户，或为所有者不可变的 Token-2022 账户）。请逐字核对钱包地址", Green); History(h) }
-        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
+        h.status == RecipientStatus.SELF && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("Address match: the recipient account is the standard token account (ATA) address of this wallet. $OWNER_MAY_CHANGE", muted()) }
+        h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ An account on this device", Green) }
+        h.status == RecipientStatus.PROVEN && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("Address match: the recipient account is the standard token account (ATA) address of this wallet. $OWNER_MAY_CHANGE Check the wallet address character by character", muted()); History(h) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ Checked offline: the recipient account belongs to this wallet (it is created/checked earlier in this transaction, or is a Token-2022 account whose owner cannot change). Check the wallet address character by character", Green); History(h) }
+        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("Check the recipient address character by character (not only its start and end)", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
         matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize, modifier = seen)
-            Status("已手动核对：收款账户是这个钱包的标准代币账户（ATA）地址。" + if (check?.tokenProgram == Programs.TOKEN) OWNER_MAY_CHANGE else "", muted()) }
+            Status("Checked by hand: the recipient account is the standard token account (ATA) address of this wallet. " + if (check?.tokenProgram == Programs.TOKEN) OWNER_MAY_CHANGE else "", muted()) }
         else -> {
             Mono(h.to, fontSize = AddressSize, modifier = seen)
-            Status(if (check != null) "⚠ 这是对方的代币账户，离线无法确定属于谁。输入对方钱包地址核对（之后会记住）：" else "⚠ 离线无法确定收款人", WarnColor)
+            Status(if (check != null) "⚠ This is the recipient's token account; whose it is cannot be determined offline. Enter the recipient's wallet address to check it (it is remembered afterwards):" else "⚠ The recipient cannot be determined offline", WarnColor)
         }
     }
     if (check != null && h.status == RecipientStatus.UNKNOWN) {
@@ -235,15 +235,15 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>, in
             if (wallet != null) manual[check.destination] = KnownAta(wallet, check.mint, check.tokenProgram)
             else manual.remove(check.destination)
         }
-        if (h.alert != null && matched != null) Status("你输入的钱包与收款账户匹配，但交易中还有可疑的账户创建，请仔细核对", WarnColor)
+        if (h.alert != null && matched != null) Status("The wallet you entered matches the recipient account, but the transaction also creates a suspicious account. Check carefully", WarnColor)
     }
 }
 
 /** Whether this device signed payments to the recipient wallet before. */
 @Composable
 private fun History(h: Headline) {
-    if (h.timesBefore > 0) Status("✓ 本机以前签过 ${h.timesBefore} 笔给这个地址的转账", Green)
-    else Status("本机从未签过给这个地址的转账", WarnColor)
+    if (h.timesBefore > 0) Status("✓ This device signed ${h.timesBefore} transfer(s) to this address before", Green)
+    else Status("This device never signed a transfer to this address", WarnColor)
 }
 
 @Composable
@@ -260,7 +260,7 @@ private fun RiskLines(s: TxSummary) {
     val lines = s.warnings + s.instructions
         // Payment cards already explain an unknown token recipient.
         .filter { it.risk != Risk.INFO && !(it.recipientCheck != null && it.headline?.alert == null) }
-        .map { it.risk to (it.note?.let { note -> "${it.title}：$note" } ?: it.title) }
+        .map { it.risk to (it.note?.let { note -> "${it.title}: $note" } ?: it.title) }
     if (lines.isEmpty()) return
     InfoCard {
         lines.forEach { (r, text) ->
@@ -272,7 +272,7 @@ private fun RiskLines(s: TxSummary) {
 @Composable
 private fun Details(review: Review, s: TxSummary?) {
     InfoCard {
-        Label("签名账户 · ${review.account.path}")
+        Label("Signing account · ${review.account.path}")
         Mono(review.account.address, fontSize = SmallSize)
     }
     if (s == null) return
@@ -295,9 +295,9 @@ private fun Details(review: Review, s: TxSummary?) {
         }
     }
     InfoCard {
-        Label("手续费付款方")
+        Label("Fee payer")
         Mono(s.feePayer, fontSize = SmallSize)
-        Label("交易版本 · 区块哈希")
+        Label("Transaction version · blockhash")
         Mono("${s.version} · ${s.recentBlockhash}", fontSize = SmallSize)
     }
 }
@@ -316,7 +316,7 @@ private fun RecipientCheckField(check: RecipientCheck, onMatched: (wallet: Strin
     OutlinedTextField(
         value = input,
         onValueChange = { input = it.filterNot(Char::isWhitespace) },
-        placeholder = { Text("对方钱包地址", fontSize = 13.sp) },
+        placeholder = { Text("Recipient's wallet address", fontSize = 13.sp) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii),
         textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -324,17 +324,17 @@ private fun RecipientCheckField(check: RecipientCheck, onMatched: (wallet: Strin
     )
     when {
         addr.isEmpty() -> {}
-        result == null -> Status("不是有效的 Solana 地址", WarnColor)
-        result -> Status("✓ 匹配：收款账户是这个钱包的标准关联代币账户（ATA）地址", Green)
-        else -> Text("✗ 不匹配！收款代币账户不属于这个钱包，不要签名", color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        result == null -> Status("Not a valid Solana address", WarnColor)
+        result -> Status("✓ Match: the recipient account is the standard associated token account (ATA) address of this wallet", Green)
+        else -> Text("✗ No match! The recipient token account does not belong to this wallet. Do not sign", color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
     }
 }
 
 @Composable
 fun SignatureScreen(ur: UR, onDone: () -> Unit) {
-    Page("签名完成") {
-        Text("在 Solflare 中点击扫描，扫描下面的二维码，然后由 Solflare 广播交易。")
+    Page("Signed") {
+        Text("In Solflare tap Scan, scan the QR code below, and Solflare broadcasts the transaction.")
         AnimatedUrQr(ur)
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("完成") }
+        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
     }
 }

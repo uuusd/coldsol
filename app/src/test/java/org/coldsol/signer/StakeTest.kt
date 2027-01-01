@@ -18,14 +18,14 @@ import org.junit.Test
  * parser is checked against the reference encoder. The signer is account 1 of "abandon … about".
  */
 class StakeTest {
-    private val own = AccountDeriver.derive(Bip39.toSeed(ABANDON, ""), PathScheme.BIP44_CHANGE).associate { it.address to "本钱包 ${it.label}" }
+    private val own = AccountDeriver.derive(Bip39.toSeed(ABANDON, ""), PathScheme.BIP44_CHANGE).associate { it.address to "this wallet ${it.label}" }
     private val fixtures = javaClass.classLoader!!.getResource("stake_fixtures.txt")!!.readText().lines()
         .filter { it.isNotBlank() }.associate { it.substringBefore(' ') to it.substringAfter(' ') }
 
     private fun describe(name: String): TxSummary {
         val s = Describer(own).describe(Message.parse(fixtures.getValue(name).hexToBytes()))
         // Every instruction of these standard transactions must be understood.
-        s.instructions.forEach { assertTrue(it.title, !it.title.startsWith("未知") && !it.title.startsWith("格式异常") && !it.title.contains("#")) }
+        s.instructions.forEach { assertTrue(it.title, !it.title.startsWith("Unknown") && !it.title.startsWith("Malformed") && !it.title.contains("#")) }
         return s
     }
 
@@ -36,7 +36,7 @@ class StakeTest {
             val h = s.headlines.single()
             assertEquals(amount, h.amount)
             assertTrue(h.resolved)
-            assertTrue(s.instructions.any { it.title.startsWith("委托质押") && it.fields.any { f -> f.value == "CertusDeBmqN8ZawdkxK5kFGMwBXdudvWHYwtNgNhvLu" } })
+            assertTrue(s.instructions.any { it.title.startsWith("Delegate stake") && it.fields.any { f -> f.value == "CertusDeBmqN8ZawdkxK5kFGMwBXdudvWHYwtNgNhvLu" } })
         }
     }
 
@@ -50,7 +50,7 @@ class StakeTest {
         // The fixture's custodian is someone else: only they could lift the lockup, so the SOL is frozen until 2030.
         val s = describe("create_lockup")
         assertEquals(Risk.DANGER, s.worstRisk)
-        assertTrue(s.instructions.flatMap { it.fields }.any { it.label == "锁定至" && it.value.startsWith("2030-01-01") })
+        assertTrue(s.instructions.flatMap { it.fields }.any { it.label == "Locked until" && it.value.startsWith("2030-01-01") })
     }
 
     @Test fun deactivateMergeAndSplitAreSafe() {

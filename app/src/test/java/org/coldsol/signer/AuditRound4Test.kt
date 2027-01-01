@@ -39,7 +39,7 @@ class AuditRound4Test {
     private val fp = Fingerprint.master(seed)
     private val accounts = AccountDeriver.derive(seed, PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val attacker = Base58.decode("5omQJtDUHA3gMFdHEQg1zZSvcBUVzey5WaKWYRmqF1Vj")
     private val friend = ByteArray(32) { 9 }
     private val usdc = Base58.decode("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
@@ -108,9 +108,9 @@ class AuditRound4Test {
     @Test fun setLockupIsParsedAndRedUnlessOurCustodian() {
         val ransom = setLockup(lockupArgs(253402300799L, null, attacker))
         assertEquals(Risk.DANGER, ransom.risk)
-        assertTrue(ransom.fields.any { it.value == "9999-12-31（UTC）" })
+        assertTrue(ransom.fields.any { it.value == "9999-12-31 (UTC)" })
         assertTrue(ransom.fields.any { it.value == Base58.encode(attacker) })
-        // The summary heads this as "冻结资产" instead of "不转出资产".
+        // The summary heads this as "Freezes assets" instead of "No assets leave".
         assertTrue(ransom.freezes)
         assertFalse(setLockup(lockupArgs(0, 0, null)).freezes)
 
@@ -121,7 +121,7 @@ class AuditRound4Test {
         assertEquals(Risk.WARN, setLockup(lockupArgs(253402300799L, null, me)).risk)
         assertEquals(Risk.WARN, setLockup(lockupArgs(0, 0, null)).risk)
         // Bad option tag: the instruction alone is marked as malformed.
-        assertEquals("格式异常的指令", setLockup(byteArrayOf(2)).title)
+        assertEquals("Malformed instruction", setLockup(byteArrayOf(2)).title)
 
         // SetLockupChecked: new custodian as account #2.
         val checked = describe(

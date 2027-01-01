@@ -86,7 +86,7 @@ fun Page(
     val insets = if (bottomInset) WindowInsets.safeDrawing else WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     Column(Modifier.fillMaxSize().windowInsetsPadding(insets).imePadding()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (onBack != null) IconButton(onClick = onBack) { Icon(ColdIcons.Back, contentDescription = "返回") }
+            if (onBack != null) IconButton(onClick = onBack) { Icon(ColdIcons.Back, contentDescription = "Back") }
             Text(
                 title,
                 style = MaterialTheme.typography.titleLarge,

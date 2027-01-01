@@ -48,9 +48,9 @@ data class DerivationPath(val components: List<Int>) {
         fun parse(path: String): DerivationPath {
             val parts = path.trim().removePrefix("m").removePrefix("M").removePrefix("/").split("/").filter { it.isNotEmpty() }
             return DerivationPath(parts.map { p ->
-                require(p.endsWith("'") || p.endsWith("h")) { "ed25519 只支持硬化路径: $path" }
+                require(p.endsWith("'") || p.endsWith("h")) { "ed25519 supports only hardened paths: $path" }
                 val v = p.dropLast(1).toLong()
-                require(v in 0 until 0x80000000L) { "路径索引越界: $path" }
+                require(v in 0 until 0x80000000L) { "Path index out of range: $path" }
                 v.toInt()
             })
         }

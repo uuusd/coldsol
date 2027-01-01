@@ -30,25 +30,25 @@ class UrSession(
     private var finished = false
 
     fun receive(frame: String): Step {
-        if (finished) return Step.Ignored("已完成")
-        if (frame.length > MAX_FRAME_CHARS) return Step.Ignored("二维码内容过长")
+        if (finished) return Step.Ignored("Already complete")
+        if (frame.length > MAX_FRAME_CHARS) return Step.Ignored("The QR code content is too long")
         val text = frame.trim().lowercase()
-        if (!text.startsWith("ur:")) return Step.Ignored("不是 UR 二维码")
+        if (!text.startsWith("ur:")) return Step.Ignored("Not a UR QR code")
         val comps = text.substring(3).split('/')
-        if (comps.size !in 2..3 || comps[0] !in allowedTypes) return Step.Ignored("不是签名请求二维码")
+        if (comps.size !in 2..3 || comps[0] !in allowedTypes) return Step.Ignored("Not a signing request QR code")
         val body = comps.last()
-        val bytes = try { Bytewords.decode(body, Bytewords.Style.MINIMAL) } catch (_: Exception) { return Step.Ignored("二维码数据损坏") }
+        val bytes = try { Bytewords.decode(body, Bytewords.Style.MINIMAL) } catch (_: Exception) { return Step.Ignored("The QR code data is damaged") }
         if (comps.size == 2) {
-            if (bytes.size > maxMessageBytes) return Step.Ignored("签名请求过大")
+            if (bytes.size > maxMessageBytes) return Step.Ignored("The signing request is too large")
         } else {
-            val (a, b) = comps[1].split('-').takeIf { it.size == 2 } ?: return Step.Ignored("分片序号格式错误")
+            val (a, b) = comps[1].split('-').takeIf { it.size == 2 } ?: return Step.Ignored("Malformed part number")
             val seqNum = a.toLongOrNull(); val total = b.toIntOrNull()
-            if (seqNum == null || total == null || seqNum < 1 || total !in 1..MAX_FRAGMENTS) return Step.Ignored("分片数量超出范围")
-            val part = try { CborGuard.check(bytes); FountainEncoder.Part.fromCborBytes(bytes) } catch (_: Exception) { return Step.Ignored("分片格式错误") }
+            if (seqNum == null || total == null || seqNum < 1 || total !in 1..MAX_FRAGMENTS) return Step.Ignored("Number of parts out of range")
+            val part = try { CborGuard.check(bytes); FountainEncoder.Part.fromCborBytes(bytes) } catch (_: Exception) { return Step.Ignored("Malformed part") }
             val fragment = part.data.size
             val ok = part.seqNum == seqNum && part.seqLen == total && part.messageLen in 1..maxMessageBytes && fragment > 0 &&
                 fragment.toLong() * total >= part.messageLen && fragment.toLong() * (total - 1) < part.messageLen
-            if (!ok) return Step.Ignored("分片参数不一致")
+            if (!ok) return Step.Ignored("The parameters of the parts differ")
             val s = Triple(part.seqLen, part.messageLen, part.checksum)
             if (shape != s) {
                 // The online phone restarted the request (or a different QR came into view): start over.
@@ -57,13 +57,13 @@ class UrSession(
             }
             if (++parts > total * PART_BUDGET_FACTOR + PART_BUDGET_EXTRA) {
                 reset()
-                return Step.Ignored("接收的分片过多，已重新开始，请保持对准同一个二维码")
+                return Step.Ignored("Too many parts were received, so scanning started again. Keep pointing at the same QR code")
             }
         }
-        try { decoder.receivePart(text) } catch (_: Exception) { return Step.Ignored("二维码数据损坏") } catch (_: OutOfMemoryError) { reset(); return Step.Ignored("二维码数据异常") }
+        try { decoder.receivePart(text) } catch (_: Exception) { return Step.Ignored("The QR code data is damaged") } catch (_: OutOfMemoryError) { reset(); return Step.Ignored("Abnormal QR code data") }
         val result = decoder.result ?: return Step.Progress(decoder.estimatedPercentComplete)
         finished = true
-        return if (result.type == ResultType.SUCCESS) Step.Done(result.ur) else Step.Failed(result.error ?: "二维码解码失败")
+        return if (result.type == ResultType.SUCCESS) Step.Done(result.ur) else Step.Failed(result.error ?: "The QR code could not be decoded")
     }
 
     private fun reset() {

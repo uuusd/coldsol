@@ -119,7 +119,7 @@ fun AnimatedUrQr(ur: UR, modifier: Modifier = Modifier, fragmentLen: Int = 200) 
             modifier = modifier.fillMaxWidth().aspectRatio(1f).background(Color.White).clickable { slow = !slow },
         )
         if (!encoder.isSinglePart) {
-            Text(if (slow) "慢速播放中 · 点击二维码恢复正常速度" else "扫不出来？点击二维码放慢速度", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+            Text(if (slow) "Playing slowly · tap the QR code for normal speed" else "Hard to scan? Tap the QR code to slow it down", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }
@@ -149,7 +149,7 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) { if (!granted) launcher.launch(Manifest.permission.CAMERA) }
     if (!granted) {
-        Text("需要相机权限才能扫描二维码", modifier = Modifier.padding(16.dp))
+        Text("Camera permission is needed to scan QR codes", modifier = Modifier.padding(16.dp))
         return
     }
 
@@ -211,7 +211,7 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                                 ContextCompat.getMainExecutor(ctx).execute {
                                     if (done) return@execute
                                     when (step) {
-                                        null -> hint = "这不是 Solflare 的签名二维码，请对准 Solflare 显示的动态二维码"
+                                        null -> hint = "This is not a signing QR code of Solflare. Point the camera at the animated QR code in Solflare"
                                         is UrSession.Step.Ignored -> hint = step.reason
                                         is UrSession.Step.Progress -> { hint = null; progress = step.fraction }
                                         is UrSession.Step.Done -> { done = true; onResult(step.ur) }
@@ -229,7 +229,7 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                     } catch (e: Exception) {
                         // No back camera, camera disabled or in use: say so instead of crashing or showing a black box.
                         done = true
-                        onError("无法打开后置相机。请确认没有其他应用占用相机、系统没有禁用相机，然后重试。（${e.javaClass.simpleName}）")
+                        onError("The rear camera could not be opened. Make sure no other app uses it and the system does not block it, then try again. (${e.javaClass.simpleName})")
                     }
                 }, ContextCompat.getMainExecutor(ctx))
                 view
@@ -237,13 +237,13 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
         )
         LinearProgressIndicator(progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         Text(
-            if (progress > 0) "已接收 ${(progress * 100).toInt()}%，请保持对准动态二维码" else "将相机对准 Solflare 显示的二维码",
+            if (progress > 0) "${(progress * 100).toInt()}% received, keep pointing at the animated QR code" else "Point the camera at the QR code shown by Solflare",
             modifier = Modifier.padding(top = 8.dp),
         )
         hint?.let { Text(it, color = WarnColor, modifier = Modifier.padding(top = 4.dp)) }
         if (camera?.cameraInfo?.hasFlashUnit() == true) {
             OutlinedButton(onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Text(if (torch) "关闭手电筒" else "打开手电筒")
+                Text(if (torch) "Turn off the light" else "Turn on the light")
             }
         }
     }

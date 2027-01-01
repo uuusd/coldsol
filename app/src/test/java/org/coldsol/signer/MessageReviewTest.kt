@@ -54,7 +54,7 @@ class MessageReviewTest {
         val r = review(prefix + byteArrayOf(0) + ByteArray(32) + byteArrayOf(0, 1) + me + u16(body.size) + body)
         assertEquals("hello", r.text)
         assertNotNull(r.header)
-        assertTrue(r.header!!.any { it.first == "签名者" && it.second == accounts[0].address })
+        assertTrue(r.header!!.any { it.first == "Signer" && it.second == accounts[0].address })
     }
 
     @Test fun agaveOffchainLayout() {

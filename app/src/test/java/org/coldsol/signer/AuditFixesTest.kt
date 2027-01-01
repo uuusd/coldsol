@@ -26,7 +26,7 @@ class AuditFixesTest {
     private val fp = Fingerprint.master(seed)
     private val accounts = AccountDeriver.derive(seed, PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val other = ByteArray(32) { 0x31 }
     private val system = Base58.decode(Programs.SYSTEM)
 

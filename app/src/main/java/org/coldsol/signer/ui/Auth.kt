@@ -18,7 +18,7 @@ suspend fun FragmentActivity.authenticate(cipher: Cipher, title: String, subtitl
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 val c = result.cryptoObject?.cipher
-                if (c != null) cont.resume(c) else cont.resumeWithException(IllegalStateException("认证未返回密钥"))
+                if (c != null) cont.resume(c) else cont.resumeWithException(IllegalStateException("Authentication returned no key"))
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {

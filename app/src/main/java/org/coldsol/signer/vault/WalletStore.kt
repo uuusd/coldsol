@@ -58,7 +58,7 @@ class WalletStore private constructor(private val context: Context) {
      * (Android opens a damaged settings file as an empty one). Nothing is deleted.
      */
     val damaged: List<DamagedRecord> get() = ids().filter { id -> wallets.none { it.id == id } }
-        .map { DamagedRecord(it, prefs.all["$it.name"] as? String ?: it) } + unrecorded().map { DamagedRecord(it, "未知钱包（记录已丢失）") }
+        .map { DamagedRecord(it, prefs.all["$it.name"] as? String ?: it) } + unrecorded().map { DamagedRecord(it, "Unknown wallet (record lost)") }
 
     /** Seed files the index does not know, except those of an operation that is still running or waits for repair. */
     private fun unrecorded(): List<String> =
@@ -152,7 +152,7 @@ class WalletStore private constructor(private val context: Context) {
 
     /** Re-encrypts an already decrypted seed under a new key with different authentication rules. */
     @Synchronized fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
-        check(wallet.id in ids()) { "钱包已经被删除" }
+        check(wallet.id in ids()) { "The wallet was already deleted" }
         wallet.seedStore.save(pending, authenticatedCipher, seed)
         // The new key is already in use: on a failed write, correct the restored setting from the Keystore.
         try { prefs.commitOrRestore { putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly) } }
@@ -257,9 +257,9 @@ class WalletStore private constructor(private val context: Context) {
             }
         }.getOrNull()
 
-        /** "钱包 n" with the first n from [from] on that is not taken: the name tells wallets apart when signing. */
+        /** "Wallet n" with the first n from [from] on that is not taken: the name tells wallets apart when signing. */
         internal fun freeName(from: Int, taken: Collection<Any?>): String =
-            generateSequence(from) { it + 1 }.map { "钱包 $it" }.first { it !in taken }
+            generateSequence(from) { it + 1 }.map { "Wallet $it" }.first { it !in taken }
 
         internal fun freshId(next: () -> String, taken: (String) -> Boolean): String = generateSequence(next).first { !taken(it) }
     }

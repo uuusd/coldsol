@@ -20,7 +20,7 @@ class AuditRound5Test {
     private val seed = Bip39.toSeed(ABANDON, "")
     private val accounts = AccountDeriver.derive(seed, PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val friend = ByteArray(32) { 9 }
     private val friendAddr = Base58.encode(friend)
     private val system = Base58.decode(Programs.SYSTEM)
@@ -42,8 +42,8 @@ class AuditRound5Test {
     }
 
     @Test fun lookAlikeOfOwnAccountIsRed() {
-        val s = Describer(own + (mimicOf(friendAddr) to "钱包 2 账户 1")).describe(pay(friend))
-        assertTrue(s.headlines.single().alert!!.contains("本机账户"))
+        val s = Describer(own + (mimicOf(friendAddr) to "Wallet 2 Account 1")).describe(pay(friend))
+        assertTrue(s.headlines.single().alert!!.contains("account on this device"))
         assertTrue(s.needsAcknowledgement(emptySet()))
     }
 

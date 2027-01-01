@@ -62,7 +62,7 @@ class UrSessionTest {
         val first = enc.nextPart()
         val s = session()
         var reset = false
-        repeat(2000) { val r = s.receive(first); if (r is UrSession.Step.Ignored && r.reason.contains("过多")) reset = true }
+        repeat(2000) { val r = s.receive(first); if (r is UrSession.Step.Ignored && r.reason.contains("Too many")) reset = true }
         assertTrue(reset)
     }
 }

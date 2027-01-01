@@ -70,9 +70,9 @@ class SignFlowTest {
 
         val review = SignLogic.review(req, fp, accounts) as Review.Transaction
         val ix = review.summary.instructions.single()
-        assertEquals("转账 SOL", ix.title)
-        assertEquals("1.5 SOL", ix.fields.first { it.label == "金额" }.value)
-        assertEquals("Hh8QwFUA6MtVu1qAoq12ucvFHNwCcVTV7hpWjeY1Hztb（本钱包 账户 2）", ix.fields.first { it.label == "到" }.value)
+        assertEquals("Transfer SOL", ix.title)
+        assertEquals("1.5 SOL", ix.fields.first { it.label == "Amount" }.value)
+        assertEquals("Hh8QwFUA6MtVu1qAoq12ucvFHNwCcVTV7hpWjeY1Hztb (this wallet Account 2)", ix.fields.first { it.label == "To" }.value)
         assertEquals(Risk.INFO, review.summary.worstRisk)
         assertEquals(5000L, review.summary.estimatedMaxFeeLamports.toLong())
         assertEquals("1.5 SOL", review.summary.headlines.single().amount)
@@ -100,7 +100,7 @@ class SignFlowTest {
         val review = SignLogic.review(KeystoneUr.decodeSignRequest(request(msg, 1)), fp, accounts) as Review.Transaction
         assertEquals("v0", review.summary.version)
         val t = review.summary.instructions[2]
-        assertEquals("12.34 USDC", t.fields.first { it.label == "金额" }.value)
+        assertEquals("12.34 USDC", t.fields.first { it.label == "Amount" }.value)
         assertEquals(5000L + 5000L, review.summary.estimatedMaxFeeLamports.toLong())
     }
 

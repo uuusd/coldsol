@@ -27,7 +27,7 @@ import java.math.BigInteger
 class AuditRound2Test {
     private val accounts = AccountDeriver.derive(Bip39.toSeed(ABANDON, ""), PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val other = ByteArray(32) { 0x31 }
     private val system = Base58.decode(Programs.SYSTEM)
     private val token = Base58.decode(Programs.TOKEN)
@@ -88,7 +88,7 @@ class AuditRound2Test {
         val tx = TestTx(listOf(me), writableUnsigned = listOf(other), readonlyUnsigned = listOf(ataProg))
             .ix(Programs.ASSOCIATED_TOKEN, listOf(other, me), byteArrayOf(2)).build()
         val view = describe(tx).instructions.single()
-        assertEquals("未知程序调用", view.title)
+        assertEquals("Unknown program call", view.title)
         assertEquals(Risk.DANGER, view.risk)
     }
 

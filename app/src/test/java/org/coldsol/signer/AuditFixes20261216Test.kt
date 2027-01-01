@@ -50,7 +50,7 @@ class AuditFixes20261216Test {
     }
 
     @Test fun pbkdf2MatchesBouncyCastle() {
-        val passphrases = listOf("", "TREZOR", "pässwörd", "密码 with spaces", "x".repeat(1024))
+        val passphrases = listOf("", "TREZOR", "pässwörd", "\u5bc6\u7801 with spaces", "x".repeat(1024))
         for (pass in passphrases) {
             for (words in listOf(ABANDON, List(24) { "zoo" })) {
                 val mnemonic = Normalizer.normalize(words.joinToString(" "), Normalizer.Form.NFKD).toByteArray()
@@ -76,7 +76,7 @@ class AuditFixes20261216Test {
     private val friend = Base58.decode("5omQJtDUHA3gMFdHEQg1zZSvcBUVzey5WaKWYRmqF1Vj")
     private val friendAta = Base58.decode(Pda.associatedTokenAccount(Base58.encode(friend), Base58.encode(usdc), Programs.TOKEN))
 
-    private fun createAta(data: ByteArray) = Describer(mapOf(Base58.encode(me) to "本钱包 账户 1")).describe(Message.parse(
+    private fun createAta(data: ByteArray) = Describer(mapOf(Base58.encode(me) to "this wallet Account 1")).describe(Message.parse(
         TestTx(listOf(me), writableUnsigned = listOf(friendAta), readonlyUnsigned = listOf(friend, usdc, Base58.decode(Programs.SYSTEM), Base58.decode(Programs.TOKEN), Base58.decode(Programs.ASSOCIATED_TOKEN)))
             .ix(Programs.ASSOCIATED_TOKEN, listOf(me, friendAta, friend, usdc, Base58.decode(Programs.SYSTEM), Base58.decode(Programs.TOKEN)), data)
             .build()))
@@ -87,7 +87,7 @@ class AuditFixes20261216Test {
             assertTrue(s.headlines.isEmpty())
             val c = s.accountCreations.single()
             assertTrue(c.payer, c.payer.startsWith(Base58.encode(me)))
-            assertTrue(c.payer.contains("本钱包"))
+            assertTrue(c.payer.contains("this wallet"))
             assertEquals(Base58.encode(friend), c.owner)
             assertEquals(idempotent, c.idempotent)
             assertEquals(Risk.INFO, s.worstRisk)

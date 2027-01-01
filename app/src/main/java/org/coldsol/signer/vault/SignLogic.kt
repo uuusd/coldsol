@@ -47,45 +47,45 @@ object SignLogic {
         req: KeystoneUr.SignRequest,
         masterFingerprint: ByteArray,
         accounts: List<Account>,
-        ownLabels: Map<String, String> = accounts.associate { it.address to "本钱包 ${it.label}" },
+        ownLabels: Map<String, String> = accounts.associate { it.address to "this wallet ${it.label}" },
         known: Map<String, KnownAta> = emptyMap(),
         history: Map<String, Int> = emptyMap(),
     ): Review {
-        val fp = req.sourceFingerprint ?: throw RejectedException("请求中缺少主指纹，拒绝签名")
+        val fp = req.sourceFingerprint ?: throw RejectedException("The request has no master fingerprint. Refusing to sign")
         if (!fp.contentEquals(masterFingerprint)) {
-            throw RejectedException("主指纹不匹配（请求 ${fp.toHex()}，本机 ${masterFingerprint.toHex()}）。这个请求不是发给本钱包的，或 Solflare 连接的是另一套助记词。")
+            throw RejectedException("The master fingerprint does not match (request ${fp.toHex()}, this device ${masterFingerprint.toHex()}). This request is not for this wallet, or Solflare is connected to other recovery words.")
         }
         val account = accounts.firstOrNull { it.path == req.path }
-            ?: throw RejectedException("请求的路径 ${req.path} 不在本机已同步的账户中")
+            ?: throw RejectedException("The requested path ${req.path} is not among the synced accounts of this device")
         // The optional address is a raw public key; a base58 string is accepted too. Anything else is rejected
         // rather than ignored.
         req.address?.takeIf { it.isNotEmpty() }?.let { addr ->
             val matches = if (addr.size == 32) addr.contentEquals(account.publicKey) else String(addr, Charsets.UTF_8) == account.address
-            if (!matches) throw RejectedException("请求中的地址与路径对应的地址不一致")
+            if (!matches) throw RejectedException("The address in the request does not match the address of the path")
         }
 
         val parsed = runCatching { Message.parse(req.signData) }.getOrNull()
 
         if (parsed != null) {
             if (parsed.signers.none { it.contentEquals(account.publicKey) }) {
-                throw RejectedException("此交易不需要 ${account.label} 签名（签名者列表中没有该地址）")
+                throw RejectedException("This transaction does not need a signature of ${account.label} (the address is not in the signer list)")
             }
             return Review.Transaction(account, req.origin, Describer(ownLabels, known, history).describe(parsed))
         }
         if (req.signType == KeystoneUr.SIGN_TYPE_TRANSACTION) {
-            throw RejectedException("无法解析交易数据（格式不支持或已损坏），拒绝盲签")
+            throw RejectedException("Cannot parse the transaction (unsupported format or damaged). Refusing to sign blindly")
         }
-        if (req.signType != KeystoneUr.SIGN_TYPE_MESSAGE) throw RejectedException("未知的签名类型 ${req.signType}")
+        if (req.signType != KeystoneUr.SIGN_TYPE_MESSAGE) throw RejectedException("Unknown sign type ${req.signType}")
         // Any transaction this key can sign must list its public key among the static account keys, so a
         // "message" containing it may be a transaction in a format this parser does not know (e.g. a newer
         // version) - signing it would be blind signing. The standard off-chain message format starts with a
         // prefix no transaction can have, so it is allowed even though its header lists the signer.
         if (!req.signData.startsWith(OFFCHAIN_PREFIX) && req.signData.contains(account.publicKey)) {
-            throw RejectedException("这条“消息”里包含本账户的公钥，可能是一笔伪装成消息的交易，拒绝签名")
+            throw RejectedException("This “message” contains the public key of this account and may be a transaction in disguise. Refusing to sign")
         }
         // Everything signed must be on screen: a message too long to show whole is refused, never cut short.
         if (req.signData.size > MAX_MESSAGE_BYTES) {
-            throw RejectedException("消息过长（${req.signData.size} 字节），本机无法完整显示，拒绝签名")
+            throw RejectedException("The message is too long (${req.signData.size} bytes) to be shown completely on this device. Refusing to sign")
         }
         if (req.signData.startsWith(OFFCHAIN_PREFIX)) {
             val (header, body) = offchain(req.signData, account)
@@ -103,8 +103,8 @@ object SignLogic {
         val p = OFFCHAIN_PREFIX.size
         fun u8(i: Int) = data[i].toInt() and 0xff
         fun u16(i: Int) = u8(i) or (u8(i + 1) shl 8)
-        if (data.size < p + 4 || u8(p) != 0) throw RejectedException("不支持的链下消息版本，拒绝签名")
-        val formatName = { f: Int -> when (f) { 0 -> "0（ASCII）"; 1 -> "1（UTF-8，限长）"; 2 -> "2（UTF-8，扩展）"; else -> throw RejectedException("链下消息格式 $f 未知，拒绝签名") } }
+        if (data.size < p + 4 || u8(p) != 0) throw RejectedException("Unsupported off-chain message version. Refusing to sign")
+        val formatName = { f: Int -> when (f) { 0 -> "0 (ASCII)"; 1 -> "1 (UTF-8, limited length)"; 2 -> "2 (UTF-8, extended)"; else -> throw RejectedException("Unknown off-chain message format $f. Refusing to sign") } }
         // Current layout: version, 32-byte application domain, format, signer count, signers, u16 length.
         val signersAt = p + 1 + 32 + 2
         if (data.size >= signersAt) {
@@ -112,18 +112,18 @@ object SignLogic {
             val lenAt = signersAt + 32 * count
             if (count > 0 && data.size >= lenAt + 2 && u16(lenAt) == data.size - lenAt - 2) {
                 val signers = (0 until count).map { data.copyOfRange(signersAt + 32 * it, signersAt + 32 * it + 32) }
-                if (signers.none { it.contentEquals(account.publicKey) }) throw RejectedException("链下消息的签名者列表中没有 ${account.label}，拒绝签名")
+                if (signers.none { it.contentEquals(account.publicKey) }) throw RejectedException("${account.label} is not in the signer list of the off-chain message. Refusing to sign")
                 val header = listOf(
-                    "格式" to formatName(u8(p + 33)),
-                    "应用域" to data.copyOfRange(p + 1, p + 33).toHex(),
-                    "签名者" to signers.joinToString("\n") { org.coldsol.signer.crypto.Base58.encode(it) },
+                    "Format" to formatName(u8(p + 33)),
+                    "Application domain" to data.copyOfRange(p + 1, p + 33).toHex(),
+                    "Signer" to signers.joinToString("\n") { org.coldsol.signer.crypto.Base58.encode(it) },
                 )
                 return header to data.copyOfRange(lenAt + 2, data.size)
             }
         }
         // Original layout: version, format, u16 length.
-        if (u16(p + 2) == data.size - p - 4) return listOf("格式" to formatName(u8(p + 1))) to data.copyOfRange(p + 4, data.size)
-        throw RejectedException("链下消息的头部与长度不符，拒绝签名")
+        if (u16(p + 2) == data.size - p - 4) return listOf("Format" to formatName(u8(p + 1))) to data.copyOfRange(p + 4, data.size)
+        throw RejectedException("The off-chain message header does not match the length. Refusing to sign")
     }
 
     /** Derives the key, checks it matches the reviewed account and signs the exact bytes that were reviewed. */
@@ -131,9 +131,9 @@ object SignLogic {
         val node = Slip10.derive(seed, account.path)
         try {
             val pub = Ed25519.publicKey(node.key)
-            if (!pub.contentEquals(account.publicKey)) throw RejectedException("派生出的公钥与已同步账户不一致，拒绝签名")
+            if (!pub.contentEquals(account.publicKey)) throw RejectedException("The derived public key does not match the synced account. Refusing to sign")
             val sig = Ed25519.sign(node.key, signData)
-            check(Ed25519.verify(pub, signData, sig)) { "签名自检失败" }
+            check(Ed25519.verify(pub, signData, sig)) { "The self-check of the signature failed" }
             return sig
         } finally {
             node.wipe()

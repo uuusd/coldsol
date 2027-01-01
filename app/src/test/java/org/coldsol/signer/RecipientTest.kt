@@ -19,7 +19,7 @@ import org.junit.Test
 class RecipientTest {
     private val accounts = AccountDeriver.derive(Bip39.toSeed(ABANDON, ""), PathScheme.BIP44_CHANGE)
     private val me = accounts[0].publicKey
-    private val own = accounts.associate { it.address to "本钱包 ${it.label}" }
+    private val own = accounts.associate { it.address to "this wallet ${it.label}" }
     private val friend = ByteArray(32).also { Base58.decode("5omQJtDUHA3gMFdHEQg1zZSvcBUVzey5WaKWYRmqF1Vj").copyInto(it) }
     private val usdc = Base58.decode("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
     private val token = Base58.decode(Programs.TOKEN)
@@ -46,7 +46,7 @@ class RecipientTest {
             .ix(Programs.TOKEN, listOf(ata(me), usdc, dst, me), transferChecked(ata(me), dst)).build()
         val s = describe(tx)
         val t = s.instructions[1]
-        assertEquals(Base58.encode(friend), t.fields.first { it.label == "收款钱包 ✓" }.value)
+        assertEquals(Base58.encode(friend), t.fields.first { it.label == "Recipient wallet ✓" }.value)
         assertNull(t.recipientCheck)
         assertEquals(Risk.INFO, s.worstRisk)
         val h = s.headlines.single()
@@ -78,7 +78,7 @@ class RecipientTest {
             .ix(Programs.TOKEN, listOf(ata(me), usdc, dst, me), transferChecked(ata(me), dst)).build()
         val t = describe(tx).instructions[0]
         // Classic SPL Token: an address match, not proven ownership (SOL-R1).
-        assertTrue(t.fields.first { it.label == "收款钱包（地址匹配）" }.value.contains("本钱包 账户 4"))
+        assertTrue(t.fields.first { it.label == "Recipient wallet (address match)" }.value.contains("this wallet Account 4"))
         assertEquals(Risk.INFO, t.risk)
     }
 
@@ -88,7 +88,7 @@ class RecipientTest {
             .ix(Programs.TOKEN, listOf(ata(me), usdc, dst, me), transferChecked(ata(me), dst)).build()
         val t = describe(tx).instructions[0]
         assertEquals(Risk.WARN, t.risk)
-        assertTrue(!t.headline!!.resolved && t.headline!!.to.startsWith("代币账户 "))
+        assertTrue(!t.headline!!.resolved && t.headline!!.to.startsWith("token account "))
         val check = t.recipientCheck!!
         // What the review screen does when the user types the friend's wallet address.
         assertEquals(check.destination, Pda.associatedTokenAccount(Base58.encode(friend), check.mint, check.tokenProgram))
@@ -124,6 +124,6 @@ class RecipientTest {
         val tx = b.ixRaw(Programs.SYSTEM, listOf(b.indexOf(me), b.staticCount), TestTx.u32(2) + TestTx.u64(1000)).build()
         val s = describe(tx)
         assertEquals(Risk.DANGER, s.instructions[0].risk)
-        assertTrue(s.instructions[0].fields.first { it.label == "到" }.value.startsWith("查找表"))
+        assertTrue(s.instructions[0].fields.first { it.label == "To" }.value.startsWith("lookup table"))
     }
 }

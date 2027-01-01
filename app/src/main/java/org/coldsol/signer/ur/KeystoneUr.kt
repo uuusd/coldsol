@@ -73,11 +73,11 @@ object KeystoneUr {
         val comps = (keypath.get(uint(1)) as? CborArray)?.dataItems ?: throw IllegalArgumentException("missing path components")
         require(comps.size % 2 == 0) { "malformed path components" }
         val indexes = comps.chunked(2).map { (idx, hardened) ->
-            require((hardened as? SimpleValue)?.takeIf { it.tag == null }?.simpleValueType == SimpleValueType.TRUE) { "ed25519 只支持硬化路径" }
+            require((hardened as? SimpleValue)?.takeIf { it.tag == null }?.simpleValueType == SimpleValueType.TRUE) { "ed25519 supports only hardened paths" }
             (idx as? UnsignedInteger)?.value?.let(::smallInt) ?: throw IllegalArgumentException("wildcard path not allowed")
         }
         val fp = (keypath.get(uint(2)) as? UnsignedInteger)?.value?.let { v ->
-            require(v.bitLength() <= 32) { "主指纹超出 32 位: $v" }
+            require(v.bitLength() <= 32) { "The master fingerprint exceeds 32 bits: $v" }
             v.toLong()
         }?.let { v ->
             byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
@@ -103,7 +103,7 @@ object KeystoneUr {
 
     /** Rejects values that BigInteger.toInt() would silently truncate (e.g. 2^32 + 44 becoming 44). */
     private fun smallInt(v: java.math.BigInteger): Int {
-        require(v.signum() >= 0 && v.bitLength() <= 31) { "数值超出范围: $v" }
+        require(v.signum() >= 0 && v.bitLength() <= 31) { "Value out of range: $v" }
         return v.toInt()
     }
 

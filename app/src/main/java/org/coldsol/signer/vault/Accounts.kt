@@ -7,9 +7,9 @@ import org.coldsol.signer.crypto.Slip10
 
 /** The three Solana path layouts Keystone offers when connecting to Solflare. */
 enum class PathScheme(val label: String, val description: String) {
-    BIP44_CHANGE("m/44'/501'/n'/0'", "Phantom、Solflare、Backpack 等大多数钱包的默认路径"),
-    BIP44("m/44'/501'/n'", "Solflare 旧版、部分钱包使用"),
-    ROOT("m/44'/501'", "单一地址（Sollet / 部分 Ledger 用法）");
+    BIP44_CHANGE("m/44'/501'/n'/0'", "Default path of Phantom, Solflare, Backpack and most wallets"),
+    BIP44("m/44'/501'/n'", "Used by older Solflare versions and some wallets"),
+    ROOT("m/44'/501'", "Single address (Sollet / some Ledger setups)");
 
     fun path(index: Int): DerivationPath = when (this) {
         BIP44_CHANGE -> DerivationPath(listOf(44, 501, index, 0))
@@ -22,7 +22,7 @@ enum class PathScheme(val label: String, val description: String) {
 
 class Account(val index: Int, val path: DerivationPath, val publicKey: ByteArray) {
     val address: String = Base58.encode(publicKey)
-    val label: String get() = "账户 ${index + 1}"
+    val label: String get() = "Account ${index + 1}"
 }
 
 object AccountDeriver {

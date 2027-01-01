@@ -131,20 +131,20 @@ class Describer(
         val stake = stakeSetup(msg)
 
         if (msg.lookups.isNotEmpty()) {
-            warnings += Risk.WARN to "此交易使用了地址查找表（ALT），部分账户地址无法离线解析，显示为“查找表 #n”。"
+            warnings += Risk.WARN to "This transaction uses an address lookup table (ALT). Some account addresses cannot be resolved offline and are shown as “lookup table #n”."
         }
 
         msg.instructions.forEachIndexed { i, ix ->
             val program = Base58.encode(msg.accountKeys[ix.programIdIndex])
-            val acc = { n: Int -> ix.accounts.getOrNull(n)?.let { account(msg, it) } ?: "(缺失)" }
+            val acc = { n: Int -> ix.accounts.getOrNull(n)?.let { account(msg, it) } ?: "(missing)" }
             val view = try {
                 when (program) {
                     Programs.COMPUTE_BUDGET -> {
                         val d = Bytes(ix.data)
                         when (d.u8(0)) {
-                            2 -> { cuLimit = d.u32(1); InstructionView("计算单元上限", listOf(Field("上限", "${d.u32(1)} CU"))) }
-                            3 -> { cuPrice = d.u64(1); InstructionView("优先费单价", listOf(Field("单价", "${d.u64(1)} micro-lamports / CU"))) }
-                            else -> InstructionView("计算预算设置", listOf(Field("数据", ix.data.toHexShort())))
+                            2 -> { cuLimit = d.u32(1); InstructionView("Compute unit limit", listOf(Field("Limit", "${d.u32(1)} CU"))) }
+                            3 -> { cuPrice = d.u64(1); InstructionView("Priority fee price", listOf(Field("Price", "${d.u64(1)} micro-lamports / CU"))) }
+                            else -> InstructionView("Compute budget setting", listOf(Field("Data", ix.data.toHexShort())))
                         }
                     }
                     Programs.SYSTEM -> { nonComputeIx++; system(msg, ix, acc, i, stake) }
@@ -152,32 +152,32 @@ class Describer(
                     Programs.TOKEN, Programs.TOKEN_2022 -> { nonComputeIx++; token(msg, ix, acc, program, created, reassigned) }
                     Programs.ASSOCIATED_TOKEN -> {
                         nonComputeIx++
-                        val kind = when (ix.data.firstOrNull()?.toInt() ?: 0) { 0 -> "创建"; 1 -> "创建（若不存在）"; else -> null }
+                        val kind = when (ix.data.firstOrNull()?.toInt() ?: 0) { 0 -> "Create"; 1 -> "Create (if missing)"; else -> null }
                         val c = created.firstOrNull { it.instruction === ix }
                         val fields = listOf(
-                            Field("代币账户", acc(1)),
-                            Field("所有者钱包", acc(2), highlight = true),
-                            Field("代币", tokenLabel(acc(3))),
-                            Field("付款方（支付租金）", acc(0), highlight = true),
+                            Field("Token account", acc(1)),
+                            Field("Owner wallet", acc(2), highlight = true),
+                            Field("Token", tokenLabel(acc(3))),
+                            Field("Payer (pays the rent)", acc(0), highlight = true),
                         )
-                        val creation = AccountCreation(payer = acc(0), owner = acc(2), idempotent = kind == "创建（若不存在）")
+                        val creation = AccountCreation(payer = acc(0), owner = acc(2), idempotent = kind == "Create (if missing)")
                         when {
                             // RecoverNested and anything newer: not a creation, so treat it as unparsed.
                             kind == null -> unknown(program, ix, acc)
-                            c == null -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "账户在查找表中或参数缺失，无法离线校验", creates = creation)
-                            !c.valid -> InstructionView("$kind 代币账户 (ATA)", fields, Risk.DANGER, "代币账户地址与所有者钱包不对应（不是标准 ATA）", creates = creation)
-                            else -> InstructionView("$kind 代币账户 (ATA)", fields, note = "已离线核对：该代币账户地址是上面所有者钱包的标准 ATA。$RENT_NOTE", creates = creation)
+                            c == null -> InstructionView("$kind token account (ATA)", fields, Risk.DANGER, "An account is in a lookup table or an argument is missing; it cannot be checked offline", creates = creation)
+                            !c.valid -> InstructionView("$kind token account (ATA)", fields, Risk.DANGER, "The token account address does not belong to the owner wallet (not the standard ATA)", creates = creation)
+                            else -> InstructionView("$kind token account (ATA)", fields, note = "Checked offline: this token account address is the standard ATA of the owner wallet above. $RENT_NOTE", creates = creation)
                         }
                     }
                     Programs.MEMO, Programs.MEMO_V1 -> {
                         nonComputeIx++
-                        InstructionView("备注 (Memo)", listOf(Field("内容", visible(String(ix.data, Charsets.UTF_8)))))
+                        InstructionView("Memo", listOf(Field("Content", visible(String(ix.data, Charsets.UTF_8)))))
                     }
                     else -> { nonComputeIx++; unknown(program, ix, acc) }
                 }
             } catch (e: Exception) {
                 // Any decoding failure (short data, out-of-range values) marks only this instruction, never the whole request.
-                InstructionView("格式异常的指令", listOf(Field("程序", program), Field("数据", ix.data.toHexShort())), Risk.DANGER, "指令数据格式不符，无法解析")
+                InstructionView("Malformed instruction", listOf(Field("Program", program), Field("Data", ix.data.toHexShort())), Risk.DANGER, "The instruction data has the wrong format and cannot be decoded")
             }
             views += view
         }
@@ -188,7 +188,7 @@ class Describer(
             Base58.encode(msg.accountKeys[ix.programIdIndex]) == Programs.TOKEN_2022 && ix.data.firstOrNull()?.toInt() in setOf(3, 12)
         }
         if (token2022Transfer) {
-            warnings += Risk.WARN to "Token-2022 代币转账：该代币可能设置了转账手续费（对方实际到账少于显示的数量）或转账钩子（Transfer Hook，转账时会调用代币发行方指定的程序）。这些离线无法确认。"
+            warnings += Risk.WARN to "Token-2022 transfer: the token may have a transfer fee (the recipient gets less than shown) or a transfer hook (a program chosen by the token issuer runs on every transfer). This cannot be confirmed offline."
         }
 
         // Precompile instructions start with the number of signatures they verify; each costs 5000 lamports too.
@@ -202,7 +202,7 @@ class Describer(
         val priority = cuPrice.multiply(BigInteger.valueOf(limit)).add(BigInteger.valueOf(999_999)).divide(BigInteger.valueOf(1_000_000))
         val maxFee = BigInteger.valueOf(5000L * signatures).add(priority)
         if (maxFee > BigInteger.valueOf(10_000_000)) {
-            warnings += Risk.DANGER to "手续费异常高：最高约 ${lamportsToSol(maxFee)} SOL"
+            warnings += Risk.DANGER to "Abnormally high fee: up to about ${lamportsToSol(maxFee)} SOL"
         }
 
         val durable = msg.instructions.firstOrNull()?.let {
@@ -210,7 +210,7 @@ class Describer(
         } ?: false
 
         if (durable) {
-            warnings += Risk.WARN to "此交易使用 Durable Nonce：签名后不会过期，联网端可以在今后任何时间广播它。只有在你确实打算执行这笔交易时才签名。"
+            warnings += Risk.WARN to "This transaction uses a Durable Nonce: once signed it never expires, and the online device can broadcast it at any time in the future. Sign only if you really intend to carry it out."
         }
 
         return TxSummary(
@@ -247,8 +247,8 @@ class Describer(
             if (alike == null) {
                 InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count, ownerMayChange = h.ownerMayChange), v.freezes)
             } else {
-                val text = "疑似地址投毒：与${alike.second} ${alike.first} 首尾相同，但不是同一个地址！"
-                InstructionView(v.title, v.fields, Risk.DANGER, text + (v.note?.let { "（$it）" } ?: ""), v.recipientCheck,
+                val text = "Possible address poisoning: same start and end as ${alike.second} ${alike.first}, but not the same address!"
+                InstructionView(v.title, v.fields, Risk.DANGER, text + (v.note?.let { " ($it)" } ?: ""), v.recipientCheck,
                     Headline(h.amount, h.to, h.status, "⛔ $text", ownerMayChange = h.ownerMayChange), v.freezes)
             }
         }
@@ -258,8 +258,8 @@ class Describer(
     /** An own account or previous recipient with the same first and last [EDGE] characters as [a], but different. */
     private fun lookAlike(a: String): Pair<String, String>? {
         fun similar(b: String) = b != a && b.length >= EDGE && b.take(EDGE) == a.take(EDGE) && b.takeLast(EDGE) == a.takeLast(EDGE)
-        ownAccounts.keys.firstOrNull(::similar)?.let { return it to "本机账户（${ownAccounts[it]}）" }
-        history.keys.firstOrNull(::similar)?.let { return it to "你以前转过账的地址" }
+        ownAccounts.keys.firstOrNull(::similar)?.let { return it to "the account on this device (${ownAccounts[it]})" }
+        history.keys.firstOrNull(::similar)?.let { return it to "the address you sent to before" }
         return null
     }
 
@@ -268,66 +268,66 @@ class Describer(
     private fun system(msg: Message, ix: Message.Instruction, acc: (Int) -> String, index: Int, stake: StakeSetup): InstructionView {
         val d = Bytes(ix.data)
         return when (d.u32(0).toInt()) {
-            0 -> createAccount(msg, ix, acc, "创建账户", d.u64(4), d.u64(12), Base58.encode(ix.data.copyOfRange(20, 52)), stake)
+            0 -> createAccount(msg, ix, acc, "Create account", d.u64(4), d.u64(12), Base58.encode(ix.data.copyOfRange(20, 52)), stake)
             3 -> {
                 // CreateAccountWithSeed: base, seed (u64 length + bytes), lamports, space, owner.
                 val off = 44 + seedLength(d, 36)
-                createAccount(msg, ix, acc, "创建账户（带种子）", d.u64(off), d.u64(off + 8), Base58.encode(ix.data.copyOfRange(off + 16, off + 48)), stake)
+                createAccount(msg, ix, acc, "Create account (with seed)", d.u64(off), d.u64(off + 8), Base58.encode(ix.data.copyOfRange(off + 16, off + 48)), stake)
             }
-            1 -> InstructionView("变更账户所属程序 (Assign)", listOf(
-                Field("账户", acc(0), true), Field("新所属程序", Base58.encode(ix.data.copyOfRange(4, 36)), true),
-            ), Risk.DANGER, "账户控制权将交给该程序，若是你的钱包账户，资金可能被转走！")
+            1 -> InstructionView("Change the owner program of an account (Assign)", listOf(
+                Field("Account", acc(0), true), Field("New owner program", Base58.encode(ix.data.copyOfRange(4, 36)), true),
+            ), Risk.DANGER, "Control of the account goes to this program. If it is your wallet account, the funds may be taken!")
             2 -> {
                 val amount = "${lamportsToSol(d.u64(4))} SOL"
-                val fields = listOf(Field("从", acc(0)), Field("到", acc(1), true), Field("金额", amount, true))
+                val fields = listOf(Field("From", acc(0)), Field("To", acc(1), true), Field("Amount", amount, true))
                 val to = raw(msg, ix.accounts.getOrNull(1))
                 when {
-                    to == null -> InstructionView("转账 SOL", fields, Risk.DANGER, "收款地址在地址查找表中，离线无法知道钱转给了谁",
-                        headline = Headline(amount, acc(1), RecipientStatus.UNKNOWN, alert = "⛔ 收款地址无法离线确认"))
+                    to == null -> InstructionView("Transfer SOL", fields, Risk.DANGER, "The recipient is in an address lookup table; who gets the money cannot be known offline",
+                        headline = Headline(amount, acc(1), RecipientStatus.UNKNOWN, alert = "⛔ The recipient cannot be confirmed offline"))
                     // web3.js splitWithSeed funds the destination with the rent reserve only; more than that ends up
                     // under the source's withdrawer, which is not visible offline.
-                    to in stake.splitDestinations && stake.fund(to, d.u64(4)) > SPLIT_FUNDING_LIMIT -> InstructionView("转账 SOL", fields, Risk.DANGER,
-                        SPLIT_FUNDING_NOTE, headline = Headline(amount, "拆分出的质押账户 ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
-                    else -> InstructionView("转账 SOL", fields, headline = Headline(amount, acc(1), directOrSelf(to)))
+                    to in stake.splitDestinations && stake.fund(to, d.u64(4)) > SPLIT_FUNDING_LIMIT -> InstructionView("Transfer SOL", fields, Risk.DANGER,
+                        SPLIT_FUNDING_NOTE, headline = Headline(amount, "split-off stake account ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
+                    else -> InstructionView("Transfer SOL", fields, headline = Headline(amount, acc(1), directOrSelf(to)))
                 }
             }
-            4 -> InstructionView("推进 Nonce (Durable Nonce)", listOf(Field("Nonce 账户", acc(0)), Field("授权者", acc(2))),
-                note = if (index == 0) null else "AdvanceNonce 不在第一条指令，交易可能无效")
+            4 -> InstructionView("Advance nonce (Durable Nonce)", listOf(Field("Nonce account", acc(0)), Field("Authority", acc(2))),
+                note = if (index == 0) null else "AdvanceNonce is not the first instruction; the transaction may be invalid")
             5 -> {
                 val amount = "${lamportsToSol(d.u64(4))} SOL"
-                InstructionView("从 Nonce 账户提取", listOf(
-                    Field("Nonce 账户", acc(0)), Field("到", acc(1), true), Field("金额", amount, true),
+                InstructionView("Withdraw from nonce account", listOf(
+                    Field("Nonce account", acc(0)), Field("To", acc(1), true), Field("Amount", amount, true),
                 ), Risk.WARN, headline = Headline(amount, acc(1), raw(msg, ix.accounts.getOrNull(1))?.let(::directOrSelf) ?: RecipientStatus.UNKNOWN))
             }
             6 -> {
                 val authority = Base58.encode(ix.data.copyOfRange(4, 36))
-                if (authority in ownAccounts) InstructionView("初始化 Nonce 账户", listOf(Field("Nonce 账户", acc(0)), Field("授权者", label(authority))))
-                else InstructionView("初始化 Nonce 账户", listOf(Field("Nonce 账户", acc(0)), Field("授权者", authority, true)), Risk.WARN,
-                    "授权者不是本机的账户：对方可以随时提取这个 Nonce 账户里的全部 SOL")
+                if (authority in ownAccounts) InstructionView("Initialize nonce account", listOf(Field("Nonce account", acc(0)), Field("Authority", label(authority))))
+                else InstructionView("Initialize nonce account", listOf(Field("Nonce account", acc(0)), Field("Authority", authority, true)), Risk.WARN,
+                    "The authority is not an account on this device: it can withdraw all SOL in this nonce account at any time")
             }
             7 -> {
                 val authority = Base58.encode(ix.data.copyOfRange(4, 36))
-                if (authority in ownAccounts) InstructionView("变更 Nonce 授权者", listOf(Field("Nonce 账户", acc(0)), Field("新授权者", label(authority), true)),
-                    note = "新授权者是本机钱包的账户")
-                else InstructionView("变更 Nonce 授权者", listOf(Field("Nonce 账户", acc(0)), Field("新授权者", authority, true)), Risk.DANGER,
-                    "新授权者不是本机的账户：对方可以随时提取这个 Nonce 账户里的全部 SOL")
+                if (authority in ownAccounts) InstructionView("Change nonce authority", listOf(Field("Nonce account", acc(0)), Field("New authority", label(authority), true)),
+                    note = "The new authority is an account of a wallet on this device")
+                else InstructionView("Change nonce authority", listOf(Field("Nonce account", acc(0)), Field("New authority", authority, true)), Risk.DANGER,
+                    "The new authority is not an account on this device: it can withdraw all SOL in this nonce account at any time")
             }
             8 -> if (isOwn(msg, ix.accounts.getOrNull(0))) {
-                InstructionView("分配空间 (Allocate)", listOf(Field("账户", acc(0), true), Field("空间", "${d.u64(4)} 字节")), Risk.DANGER,
-                    "会在你的钱包账户上分配数据空间。之后这个账户既不能再转出 SOL，也不能支付手续费，其中的资金将被永久冻结！", freezes = true)
-            } else InstructionView("分配空间 (Allocate)", listOf(Field("账户", acc(0)), Field("空间", "${d.u64(4)} 字节")), Risk.WARN,
-                "为一个不属于本机的账户分配数据空间")
+                InstructionView("Allocate space (Allocate)", listOf(Field("Account", acc(0), true), Field("Space", "${d.u64(4)} bytes")), Risk.DANGER,
+                    "Allocates data space on your wallet account. After that the account can neither send SOL nor pay fees, and its funds are frozen forever!", freezes = true)
+            } else InstructionView("Allocate space (Allocate)", listOf(Field("Account", acc(0)), Field("Space", "${d.u64(4)} bytes")), Risk.WARN,
+                "Allocates data space for an account that is not on this device")
             9 -> {
                 // AllocateWithSeed: base, seed, space, owner. web3.js uses it to prepare a stake split destination.
                 val off = 44 + seedLength(d, 36)
                 val owner = Base58.encode(ix.data.copyOfRange(off + 8, off + 40))
-                val fields = listOf(Field("账户", acc(0)), Field("空间", "${d.u64(off)} 字节"), Field("所属程序", programName(owner)))
+                val fields = listOf(Field("Account", acc(0)), Field("Space", "${d.u64(off)} bytes"), Field("Owner program", programName(owner)))
                 if (owner == Programs.STAKE && raw(msg, ix.accounts.getOrNull(0)) in stake.splitDestinations) {
-                    InstructionView("分配空间（带种子）", fields, note = "为拆分质押准备的新账户")
-                } else InstructionView("分配空间（带种子）", fields, Risk.WARN, "为派生账户分配空间，并把它交给上面的所属程序")
+                    InstructionView("Allocate space (with seed)", fields, note = "New account prepared for splitting a stake")
+                } else InstructionView("Allocate space (with seed)", fields, Risk.WARN, "Allocates space for a derived account and hands it to the owner program above")
             }
-            else -> InstructionView("系统指令 #${d.u32(0)}", ix.accounts.indices.map { Field("账户 #$it", acc(it)) } + Field("数据", ix.data.toHexShort()),
-                Risk.DANGER, "未专门解析的系统指令（例如 TransferWithSeed），可能转走 SOL 或改变账户归属")
+            else -> InstructionView("System instruction #${d.u32(0)}", ix.accounts.indices.map { Field("Account #$it", acc(it)) } + Field("Data", ix.data.toHexShort()),
+                Risk.DANGER, "A system instruction that is not decoded (for example TransferWithSeed); it may move SOL or change who owns an account")
         }
     }
 
@@ -338,42 +338,42 @@ class Describer(
     ): InstructionView {
         val amount = "${lamportsToSol(lamports)} SOL"
         val fields = listOf(
-            Field("付款方", acc(0)), Field("新账户", acc(1), true),
-            Field("存入", amount, true),
-            Field("空间", "$space 字节"),
-            Field("所属程序", programName(owner)),
+            Field("Payer", acc(0)), Field("New account", acc(1), true),
+            Field("Deposit", amount, true),
+            Field("Space", "$space bytes"),
+            Field("Owner program", programName(owner)),
         )
         val created = raw(msg, ix.accounts.getOrNull(1))
         if (owner == Programs.STAKE && created != null) {
             val init = stake.initialized[created]
             when {
-                init != null && init.withdrawer in ownAccounts -> return InstructionView("$title · 质押账户",
-                    fields + Field("提取权限", label(init.withdrawer!!), true),
-                    note = "已离线验证：这是你自己的新质押账户，提取权限属于本机钱包",
-                    headline = Headline(amount, "你的新质押账户 ${acc(1)}", RecipientStatus.SELF))
-                init != null -> return InstructionView("$title · 质押账户",
-                    fields + Field("提取权限", init.withdrawer ?: "(在查找表中)", true), Risk.DANGER,
-                    "这个新质押账户的提取权限不属于本机钱包，对方可以提走存入的全部 SOL！",
-                    headline = Headline(amount, "质押账户 ${acc(1)}", RecipientStatus.UNKNOWN, "⛔ 质押账户的提取权限属于他人"))
+                init != null && init.withdrawer in ownAccounts -> return InstructionView("$title · stake account",
+                    fields + Field("Withdraw authority", label(init.withdrawer!!), true),
+                    note = "Verified offline: this is your own new stake account, and the withdraw authority belongs to a wallet on this device",
+                    headline = Headline(amount, "your new stake account ${acc(1)}", RecipientStatus.SELF))
+                init != null -> return InstructionView("$title · stake account",
+                    fields + Field("Withdraw authority", init.withdrawer ?: "(in a lookup table)", true), Risk.DANGER,
+                    "The withdraw authority of this new stake account does not belong to a wallet on this device. It can take all SOL you deposit!",
+                    headline = Headline(amount, "stake account ${acc(1)}", RecipientStatus.UNKNOWN, "⛔ The withdraw authority of the stake account belongs to someone else"))
                 // Split needs only the staker's signature; the new account copies the source's withdrawer, which is
                 // not visible offline, so this is "known address", not "proven ours".
                 // A split needs only the rent reserve in its destination. A larger deposit is the attack where the
                 // "source" is a stranger's stake account naming us as staker: the deposit goes to their withdrawer.
-                created in stake.splitDestinations && stake.fund(created, lamports) > SPLIT_FUNDING_LIMIT -> return InstructionView("$title · 质押账户", fields,
+                created in stake.splitDestinations && stake.fund(created, lamports) > SPLIT_FUNDING_LIMIT -> return InstructionView("$title · stake account", fields,
                     Risk.DANGER, SPLIT_FUNDING_NOTE,
-                    headline = Headline(amount, "拆分出的质押账户 ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
-                created in stake.splitDestinations -> return InstructionView("$title · 质押账户", fields,
-                    note = "拆分质押用的新账户，权限（含提取权限）继承自原质押账户。离线无法看到原账户的提取权限，请确认原质押账户是你自己创建的",
-                    headline = Headline(amount, "拆分出的质押账户 ${acc(1)}", RecipientStatus.DIRECT))
+                    headline = Headline(amount, "split-off stake account ${acc(1)}", RecipientStatus.UNKNOWN, SPLIT_FUNDING_ALERT))
+                created in stake.splitDestinations -> return InstructionView("$title · stake account", fields,
+                    note = "New account for splitting a stake. Its authorities (including the withdraw authority) come from the original stake account. They cannot be seen offline; make sure you created the original stake account yourself",
+                    headline = Headline(amount, "split-off stake account ${acc(1)}", RecipientStatus.DIRECT))
             }
         }
-        return InstructionView(title, fields, Risk.WARN, "存入的 SOL 会进入新账户。若新账户由他人控制（例如所属程序是系统程序），这等同于转账给对方。",
-            headline = Headline(amount, "新账户 ${acc(1)}", RecipientStatus.UNKNOWN))
+        return InstructionView(title, fields, Risk.WARN, "The deposited SOL goes to the new account. If someone else controls it (for example when the owner program is the System Program), this is the same as a transfer to them.",
+            headline = Headline(amount, "new account ${acc(1)}", RecipientStatus.UNKNOWN))
     }
 
     private fun stake(msg: Message, ix: Message.Instruction, acc: (Int) -> String): InstructionView {
         val d = Bytes(ix.data)
-        val stakeField = Field("质押账户", acc(0))
+        val stakeField = Field("Stake account", acc(0))
         return when (d.u32(0).toInt()) {
             0, 9 -> {
                 // Initialize carries the authorities and lockup in its data; InitializeChecked passes them as accounts.
@@ -385,62 +385,62 @@ class Describer(
                 val custodian = if (checked) null else Base58.encode(ix.data.copyOfRange(84, 116))
                 val locked = lockupTs != 0L || lockupEpoch.signum() != 0
                 val fields = listOf(stakeField,
-                    Field("提取权限 (withdrawer)", withdrawer?.let(::label) ?: "(在查找表中)", true),
-                    Field("委托权限 (staker)", staker?.let(::label) ?: "(在查找表中)")) +
-                    (if (locked) listOf(Field("锁定至", lockupText(lockupTs, lockupEpoch), true), Field("托管人", label(custodian!!))) else emptyList())
+                    Field("Withdraw authority (withdrawer)", withdrawer?.let(::label) ?: "(in a lookup table)", true),
+                    Field("Stake authority (staker)", staker?.let(::label) ?: "(in a lookup table)")) +
+                    (if (locked) listOf(Field("Locked until", lockupText(lockupTs, lockupEpoch), true), Field("Custodian", label(custodian!!))) else emptyList())
                 when {
-                    withdrawer == null || withdrawer !in ownAccounts -> InstructionView("初始化质押账户", fields, Risk.DANGER,
-                        "提取权限不属于本机钱包：对方可以提走这个质押账户里的全部 SOL")
+                    withdrawer == null || withdrawer !in ownAccounts -> InstructionView("Initialize stake account", fields, Risk.DANGER,
+                        "The withdraw authority does not belong to a wallet on this device: it can take all SOL in this stake account")
                     // Only the custodian can lift a lockup early; a stranger's lockup can freeze the SOL for decades.
-                    locked && custodian !in ownAccounts -> InstructionView("初始化质押账户", fields, Risk.DANGER,
-                        "设置了锁定期，且托管人不是本机账户：到期前你无法提取这些 SOL，只有对方能解除锁定", freezes = true)
-                    staker == null || staker !in ownAccounts -> InstructionView("初始化质押账户", fields, Risk.WARN,
-                        "委托权限不属于本机钱包：对方可以更改委托或解除质押（但不能提取）")
-                    locked -> InstructionView("初始化质押账户", fields, Risk.WARN, "设置了锁定期：到期前无法提取（托管人是本机账户，可以解除）")
-                    else -> InstructionView("初始化质押账户", fields, note = "已离线验证：提取和委托权限都属于本机钱包")
+                    locked && custodian !in ownAccounts -> InstructionView("Initialize stake account", fields, Risk.DANGER,
+                        "A lockup is set and the custodian is not an account on this device: until it expires you cannot withdraw this SOL, and only the custodian can lift the lockup", freezes = true)
+                    staker == null || staker !in ownAccounts -> InstructionView("Initialize stake account", fields, Risk.WARN,
+                        "The stake authority does not belong to a wallet on this device: it can change the delegation or unstake (but not withdraw)")
+                    locked -> InstructionView("Initialize stake account", fields, Risk.WARN, "A lockup is set: no withdrawal until it expires (the custodian is an account on this device and can lift it)")
+                    else -> InstructionView("Initialize stake account", fields, note = "Verified offline: the withdraw and stake authorities both belong to a wallet on this device")
                 }
             }
             1, 10 -> {
                 val checked = d.u32(0) == 10L
                 val newAuthority = if (checked) raw(msg, ix.accounts.getOrNull(3)) else Base58.encode(ix.data.copyOfRange(4, 36))
                 val withdrawer = d.u32(if (checked) 4 else 36) == 1L
-                val kind = if (withdrawer) "提取权限 (withdrawer)" else "委托权限 (staker)"
-                val fields = listOf(stakeField, Field("变更", kind), Field("新权限人", newAuthority?.let(::label) ?: "(在查找表中)", true))
+                val kind = if (withdrawer) "Withdraw authority (withdrawer)" else "Stake authority (staker)"
+                val fields = listOf(stakeField, Field("Change", kind), Field("New authority holder", newAuthority?.let(::label) ?: "(in a lookup table)", true))
                 when {
-                    newAuthority != null && newAuthority in ownAccounts -> InstructionView("变更质押权限", fields, note = "新权限人是本机钱包的账户")
-                    withdrawer -> InstructionView("变更质押权限", fields, Risk.DANGER, "提取权限将交给不属于本机的地址：对方可以提走这个质押账户里的全部 SOL！")
-                    else -> InstructionView("变更质押权限", fields, Risk.WARN, "委托权限将交给不属于本机的地址：对方可以更改委托或解除质押（但不能提取）")
+                    newAuthority != null && newAuthority in ownAccounts -> InstructionView("Change stake authority", fields, note = "The new authority holder is an account of a wallet on this device")
+                    withdrawer -> InstructionView("Change stake authority", fields, Risk.DANGER, "The withdraw authority goes to an address that is not on this device: it can take all SOL in this stake account!")
+                    else -> InstructionView("Change stake authority", fields, Risk.WARN, "The stake authority goes to an address that is not on this device: it can change the delegation or unstake (but not withdraw)")
                 }
             }
-            2 -> InstructionView("委托质押 (Delegate)", listOf(stakeField, Field("验证者投票账户", acc(1), true), Field("委托权限", acc(5))),
-                note = "SOL 仍留在你的质押账户里，只是委托给这个验证者赚取收益。从下一个 epoch（约 2–3 天）开始生效。请核对验证者投票账户与 Solflare 中选择的一致。")
-            3 -> InstructionView("拆分质押 (Split)", listOf(stakeField, Field("拆出到", acc(1), true), Field("金额", "${lamportsToSol(d.u64(4))} SOL", true), Field("权限", acc(2))),
-                note = "拆出的部分进入新质押账户，权限与原账户相同")
+            2 -> InstructionView("Delegate stake (Delegate)", listOf(stakeField, Field("Validator vote account", acc(1), true), Field("Stake authority", acc(5))),
+                note = "The SOL stays in your stake account and is only delegated to this validator to earn rewards. It takes effect from the next epoch (about 2–3 days). Check that the vote account matches the validator chosen in Solflare.")
+            3 -> InstructionView("Split stake (Split)", listOf(stakeField, Field("Split into", acc(1), true), Field("Amount", "${lamportsToSol(d.u64(4))} SOL", true), Field("Authority", acc(2))),
+                note = "The split-off part goes to a new stake account with the same authorities as the original")
             4 -> {
                 val amount = "${lamportsToSol(d.u64(4))} SOL"
                 val to = raw(msg, ix.accounts.getOrNull(1))
-                val fields = listOf(stakeField, Field("提取到", acc(1), true), Field("金额", amount, true), Field("提取权限", acc(4)))
+                val fields = listOf(stakeField, Field("Withdraw to", acc(1), true), Field("Amount", amount, true), Field("Withdraw authority", acc(4)))
                 when {
-                    to == null -> InstructionView("从质押账户提取 (Withdraw)", fields, Risk.DANGER, "收款地址在地址查找表中，离线无法知道 SOL 转给了谁",
-                        headline = Headline(amount, acc(1), RecipientStatus.UNKNOWN, "⛔ 收款地址无法离线确认"))
-                    to in ownAccounts -> InstructionView("从质押账户提取 (Withdraw)", fields, note = "提取到本机钱包的账户",
+                    to == null -> InstructionView("Withdraw from stake account (Withdraw)", fields, Risk.DANGER, "The recipient is in an address lookup table; who gets the SOL cannot be known offline",
+                        headline = Headline(amount, acc(1), RecipientStatus.UNKNOWN, "⛔ The recipient cannot be confirmed offline"))
+                    to in ownAccounts -> InstructionView("Withdraw from stake account (Withdraw)", fields, note = "Withdraws to an account of a wallet on this device",
                         headline = Headline(amount, acc(1), RecipientStatus.SELF))
-                    else -> InstructionView("从质押账户提取 (Withdraw)", fields, Risk.WARN, "提取到一个不属于本机的地址，等同于转账给对方",
+                    else -> InstructionView("Withdraw from stake account (Withdraw)", fields, Risk.WARN, "Withdraws to an address that is not on this device, the same as a transfer to someone else",
                         headline = Headline(amount, acc(1), RecipientStatus.DIRECT))
                 }
             }
-            5 -> InstructionView("解除质押 (Deactivate)", listOf(stakeField, Field("委托权限", acc(2))),
-                note = "在当前 epoch 结束后生效（约 2–3 天），之后才能提取")
-            7 -> InstructionView("合并质押 (Merge)", listOf(Field("合并到", acc(0)), Field("被合并（将关闭）", acc(1)), Field("权限", acc(4))),
-                note = "两个质押账户的权限必须相同，否则交易会失败")
-            13 -> InstructionView("查询最小委托额", emptyList())
-            14 -> InstructionView("解除失效验证者的委托", listOf(stakeField, Field("失效验证者", acc(1))))
-            16, 17 -> InstructionView(if (d.u32(0) == 16L) "转移质押 (MoveStake)" else "转移质押账户余额 (MoveLamports)",
-                listOf(Field("从", acc(0)), Field("到", acc(1), true), Field("金额", "${lamportsToSol(d.u64(4))} SOL", true), Field("委托权限", acc(2))),
-                note = "两个质押账户的权限必须相同，否则交易会失败")
+            5 -> InstructionView("Unstake (Deactivate)", listOf(stakeField, Field("Stake authority", acc(2))),
+                note = "Takes effect at the end of the current epoch (about 2–3 days); you can withdraw only after that")
+            7 -> InstructionView("Merge stakes (Merge)", listOf(Field("Merge into", acc(0)), Field("Merged (will be closed)", acc(1)), Field("Authority", acc(4))),
+                note = "Both stake accounts must have the same authorities, otherwise the transaction fails")
+            13 -> InstructionView("Query the minimum delegation", emptyList())
+            14 -> InstructionView("Deactivate a delinquent validator's delegation", listOf(stakeField, Field("Delinquent validator", acc(1))))
+            16, 17 -> InstructionView(if (d.u32(0) == 16L) "Move stake (MoveStake)" else "Move stake account balance (MoveLamports)",
+                listOf(Field("From", acc(0)), Field("To", acc(1), true), Field("Amount", "${lamportsToSol(d.u64(4))} SOL", true), Field("Stake authority", acc(2))),
+                note = "Both stake accounts must have the same authorities, otherwise the transaction fails")
             6, 12 -> setLockup(msg, ix, stakeField, checked = d.u32(0) == 12L)
-            else -> InstructionView("质押指令 #${d.u32(0)}", ix.accounts.indices.map { Field("账户 #$it", acc(it)) } + Field("数据", ix.data.toHexShort()),
-                Risk.DANGER, "未专门解析的质押指令（例如带种子的权限变更），可能改变质押账户的控制权")
+            else -> InstructionView("Stake instruction #${d.u32(0)}", ix.accounts.indices.map { Field("Account #$it", acc(it)) } + Field("Data", ix.data.toHexShort()),
+                Risk.DANGER, "A stake instruction that is not decoded (for example an authority change with seed); it may change who controls the stake account")
         }
     }
 
@@ -474,17 +474,17 @@ class Describer(
         val extends = (ts != null && ts != 0L) || (epoch != null && epoch.signum() != 0)
         val ownCustodian = custodianChanged && custodian != null && custodian in ownAccounts
         val fields = listOf(stakeField,
-            Field("锁定到期时间", when { ts == null -> "不变"; ts == 0L -> "0（取消按时间锁定）"; else -> lockupText(ts, BigInteger.ZERO) }, ts != null),
-            Field("锁定到期 epoch", when { epoch == null -> "不变"; epoch.signum() == 0 -> "0（取消按 epoch 锁定）"; else -> "epoch $epoch" }, epoch != null),
-            Field("托管人", if (!custodianChanged) "不变" else custodian?.let(::label) ?: "(在查找表中)", custodianChanged),
+            Field("Lockup end time", when { ts == null -> "unchanged"; ts == 0L -> "0 (removes the time lockup)"; else -> lockupText(ts, BigInteger.ZERO) }, ts != null),
+            Field("Lockup end epoch", when { epoch == null -> "unchanged"; epoch.signum() == 0 -> "0 (removes the epoch lockup)"; else -> "epoch $epoch" }, epoch != null),
+            Field("Custodian", if (!custodianChanged) "unchanged" else custodian?.let(::label) ?: "(in a lookup table)", custodianChanged),
         )
-        val title = "修改质押锁定期"
+        val title = "Change stake lockup"
         return when {
             custodianChanged && !ownCustodian -> InstructionView(title, fields, Risk.DANGER,
-                "托管人将变为不属于本机的地址：锁定期内只有对方能解除锁定，你的 SOL 可能被长期冻结！", freezes = true)
+                "The custodian becomes an address that is not on this device: during the lockup only they can lift it, and your SOL may be frozen for a long time!", freezes = true)
             extends && !ownCustodian -> InstructionView(title, fields, Risk.DANGER,
-                "会把这个质押账户锁定到上面的时间，而托管人离线无法确认是你（未设置托管人时无人能解除）：到期前你可能无法提取这些 SOL！", freezes = true)
-            else -> InstructionView(title, fields, Risk.WARN, "会改变什么时候可以提取这个质押账户")
+                "Locks this stake account until the time above, and it cannot be confirmed offline that you are the custodian (without a custodian nobody can lift it): you may be unable to withdraw this SOL until it expires!", freezes = true)
+            else -> InstructionView(title, fields, Risk.WARN, "Changes when this stake account can be withdrawn")
         }
     }
 
@@ -528,18 +528,18 @@ class Describer(
     }
 
     private fun lockupText(unixTimestamp: Long, epoch: BigInteger): String = listOfNotNull(
-        if (unixTimestamp != 0L) runCatching { java.time.Instant.ofEpochSecond(unixTimestamp).toString().substringBefore('T') + "（UTC）" }
-            .getOrElse { "时间戳 $unixTimestamp（超出可显示范围）" } else null,
+        if (unixTimestamp != 0L) runCatching { java.time.Instant.ofEpochSecond(unixTimestamp).toString().substringBefore('T') + " (UTC)" }
+            .getOrElse { "timestamp $unixTimestamp (outside the displayable range)" } else null,
         if (epoch.signum() != 0) "epoch $epoch" else null,
-    ).joinToString(" 且 ")
+    ).joinToString(" and ")
 
     /** "✓" only where the owner at transfer time is proven; an address match says what it is. */
     private fun walletField(owner: String, addressMatchOnly: Boolean) =
-        Field(if (addressMatchOnly) "收款钱包（地址匹配）" else "收款钱包 ✓", label(owner), true)
+        Field(if (addressMatchOnly) "Recipient wallet (address match)" else "Recipient wallet ✓", label(owner), true)
 
     private fun programName(program: String): String = when (program) {
-        Programs.SYSTEM -> "系统程序 $program"
-        Programs.STAKE -> "质押程序 $program"
+        Programs.SYSTEM -> "System Program $program"
+        Programs.STAKE -> "Stake Program $program"
         else -> program
     }
 
@@ -551,7 +551,7 @@ class Describer(
         // An ATA address proves who the account was created for, not who owns it now: a classic SPL Token account's
         // owner can be changed with SetAuthority. One changed in this very transaction is never shown as verified.
         fun ownerChanging(dst: String?) = dst != null && (dst in reassigned || ANY in reassigned)
-        val ownerChangeNote = "同一笔交易里有变更代币账户权限（SetAuthority）的指令：收款账户在转账时的所有者无法离线确认"
+        val ownerChangeNote = "The same transaction contains an instruction that changes token account authorities (SetAuthority): who owns the recipient account at the time of the transfer cannot be confirmed offline"
         // Only an ATA created / checked by an instruction before this transfer proves its owner at execution time:
         // Create fails on an existing account and CreateIdempotent fails when the existing account's owner differs.
         val here = msg.instructions.indexOfFirst { it === ix }
@@ -574,35 +574,35 @@ class Describer(
                     ?: dst?.let { d -> known[d]?.takeIf { it.ata() == d }?.let { k -> CreatedAta(ix, d, k.owner, k.mint, k.tokenProgram, true) } }
                 val mayChange = classic && createdHere == null
                 if (createdHere != null && !ownerChanging(dst)) provenInTx += createdHere.ata
-                val base = listOf(Field("从代币账户", acc(0)), Field("到代币账户", acc(1)), Field("数量（原始单位）", d.u64(1).toString(), true), Field("签名者", acc(2)))
-                val rawAmount = "${d.u64(1)} 最小单位"
+                val base = listOf(Field("From token account", acc(0)), Field("To token account", acc(1)), Field("Amount (raw units)", d.u64(1).toString(), true), Field("Signer", acc(2)))
+                val rawAmount = "${d.u64(1)} smallest units"
                 when {
-                    dst == null -> InstructionView("转账代币 ($prog)", base, Risk.DANGER, "收款账户在地址查找表中，离线无法知道代币转给了谁",
+                    dst == null -> InstructionView("Transfer token ($prog)", base, Risk.DANGER, "The recipient account is in an address lookup table; who gets the tokens cannot be known offline",
                         headline = Headline(rawAmount, acc(1), RecipientStatus.UNKNOWN))
-                    ownerChanging(dst) -> InstructionView("转账代币 ($prog)", base, Risk.DANGER, ownerChangeNote,
-                        headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
-                    c != null -> InstructionView("转账代币 ($prog)", listOf(walletField(c.owner, mayChange), Field("代币", tokenLabel(c.mint))) + base,
-                        Risk.WARN, "旧式 Transfer 指令不含小数位，数量为最小单位" + if (mayChange) "。$ADDRESS_MATCH_ONLY" else "",
+                    ownerChanging(dst) -> InstructionView("Transfer token ($prog)", base, Risk.DANGER, ownerChangeNote,
+                        headline = Headline(rawAmount, "token account ${acc(1)}", RecipientStatus.UNKNOWN))
+                    c != null -> InstructionView("Transfer token ($prog)", listOf(walletField(c.owner, mayChange), Field("Token", tokenLabel(c.mint))) + base,
+                        Risk.WARN, "The old Transfer instruction has no decimals; the amount is in smallest units" + if (mayChange) ". $ADDRESS_MATCH_ONLY" else "",
                         headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner), ownerMayChange = mayChange))
-                    else -> InstructionView("转账代币 ($prog)", base, Risk.WARN,
-                        "旧式 Transfer 指令不包含代币种类，无法离线确认收款钱包",
-                        headline = Headline(rawAmount, "代币账户 ${acc(1)}", RecipientStatus.UNKNOWN))
+                    else -> InstructionView("Transfer token ($prog)", base, Risk.WARN,
+                        "The old Transfer instruction does not name the token, so the recipient wallet cannot be confirmed offline",
+                        headline = Headline(rawAmount, "token account ${acc(1)}", RecipientStatus.UNKNOWN))
                 }
             }
             12 -> {
                 val mint = raw(msg, ix.accounts.getOrNull(1))
                 val dst = raw(msg, ix.accounts.getOrNull(2))
                 val decimals = d.u8(9)
-                val amount = Field("金额", "${scale(d.u64(1), decimals)} ${mint?.let { KnownTokens.symbol(it) } ?: ""}".trim(), true)
-                val tail = listOf(Field("从代币账户", acc(0)), Field("到代币账户", acc(2)), Field("签名者", acc(3)))
-                val title = "转账代币 ($prog)"
+                val amount = Field("Amount", "${scale(d.u64(1), decimals)} ${mint?.let { KnownTokens.symbol(it) } ?: ""}".trim(), true)
+                val tail = listOf(Field("From token account", acc(0)), Field("To token account", acc(2)), Field("Signer", acc(3)))
+                val title = "Transfer token ($prog)"
                 if (mint == null || dst == null) {
-                    return InstructionView(title, listOf(Field("代币", acc(1), true), amount) + tail, Risk.DANGER,
-                        "代币或收款账户在地址查找表中，离线无法确认转给了谁",
+                    return InstructionView(title, listOf(Field("Token", acc(1), true), amount) + tail, Risk.DANGER,
+                        "The token or the recipient account is in an address lookup table; who gets it cannot be confirmed offline",
                         headline = Headline(amount.value, acc(2), RecipientStatus.UNKNOWN))
                 }
-                val unverified = Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN)
-                val head = listOf(Field("代币", tokenLabel(mint), true), amount)
+                val unverified = Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN)
+                val head = listOf(Field("Token", tokenLabel(mint), true), amount)
                 val viaCreate = created.firstOrNull { it.valid && it.ata == dst && it.mint == mint && it.tokenProgram == program && before(it) }
                 val ownOwner = ownAccounts.keys.firstOrNull { Pda.associatedTokenAccount(it, mint, program) == dst }
                 val decoy = created.firstOrNull { it.mint == mint && it.ata != dst && it.owner !in ownAccounts }
@@ -610,72 +610,72 @@ class Describer(
                 if (viaCreate != null && !ownerChanging(dst)) provenInTx += viaCreate.ata
                 when {
                     ownerChanging(dst) -> InstructionView(title, head + tail, Risk.DANGER, ownerChangeNote,
-                        headline = Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN))
+                        headline = Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN))
                     viaCreate != null -> InstructionView(title, head + walletField(viaCreate.owner, false) + tail,
-                        note = "已离线核对：本交易先创建/校验了这个钱包的标准关联代币账户（ATA），之后才转账，中间没有能改动它的程序",
+                        note = "Checked offline: this transaction first creates/checks the standard associated token account (ATA) of this wallet and then transfers, with no program in between that could change it",
                         headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner)))
                     ownOwner != null -> InstructionView(title, head + walletField(ownOwner, classic) + tail,
-                        note = "地址匹配：收款账户是本钱包自己的关联代币账户（ATA）地址" + if (classic) "。$ADDRESS_MATCH_ONLY" else "",
+                        note = "Address match: the recipient account is the address of this wallet's own associated token account (ATA)" + if (classic) ". $ADDRESS_MATCH_ONLY" else "",
                         headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF, ownerMayChange = classic))
                     decoy != null -> InstructionView(title, head + tail, Risk.DANGER,
-                        "交易为 ${decoy.owner} 创建了代币账户，但代币实际转入另一个账户！这是典型的替换收款人攻击。",
-                        RecipientCheck(mint, program, dst), Headline(amount.value, "代币账户 ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ 疑似替换收款人攻击：收款账户与交易中创建的账户不一致"))
+                        "The transaction creates a token account for ${decoy.owner}, but the tokens go to a different account! This is a typical recipient-swap attack.",
+                        RecipientCheck(mint, program, dst), Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ Possible recipient-swap attack: the recipient account is not the account created in the transaction"))
                     remembered != null -> InstructionView(title, head + walletField(remembered.owner, classic) + tail,
-                        note = "地址匹配：与之前核对过的收款人 ATA 地址一致（地址簿）" + if (classic) "。$ADDRESS_MATCH_ONLY" else "",
+                        note = "Address match: same as the ATA address of a recipient checked before (address book)" + if (classic) ". $ADDRESS_MATCH_ONLY" else "",
                         headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner), ownerMayChange = classic))
                     else -> InstructionView(title, head + tail, Risk.WARN,
-                        "“到”是对方的代币账户，不是钱包地址。交易里没有能证明它属于谁的信息，请输入对方钱包地址核对（核对一次后会记住）。",
+                        "“To” is the recipient's token account, not a wallet address. Nothing in the transaction proves whose it is. Enter the recipient's wallet address to check it (it is remembered afterwards).",
                         RecipientCheck(mint, program, dst), unverified)
                 }
             }
-            4, 13 -> InstructionView("授权他人动用代币 (Approve)", listOf(
-                Field("代币账户", acc(0)), Field("被授权者", acc(if (d.u8(0) == 13) 2 else 1), true), Field("数量（原始单位）", d.u64(1).toString(), true),
-            ), Risk.DANGER, "被授权者可以在额度内转走你的代币")
-            5 -> InstructionView("撤销授权 (Revoke)", listOf(Field("代币账户", acc(0))))
+            4, 13 -> InstructionView("Let others use your tokens (Approve)", listOf(
+                Field("Token account", acc(0)), Field("Delegate", acc(if (d.u8(0) == 13) 2 else 1), true), Field("Amount (raw units)", d.u64(1).toString(), true),
+            ), Risk.DANGER, "The delegate can take your tokens up to the allowance")
+            5 -> InstructionView("Revoke approval (Revoke)", listOf(Field("Token account", acc(0))))
             6 -> {
-                val kind = when (d.u8(1)) { 0 -> "铸币权限"; 1 -> "冻结权限"; 2 -> "账户所有者"; 3 -> "关闭账户权限"; else -> "权限类型 #${d.u8(1)}" }
+                val kind = when (d.u8(1)) { 0 -> "Mint authority"; 1 -> "Freeze authority"; 2 -> "Account owner"; 3 -> "Close authority"; else -> "Authority type #${d.u8(1)}" }
                 val newAuthority = when (d.u8(2)) {
-                    0 -> "无（撤销该权限）"
+                    0 -> "none (removes this authority)"
                     1 -> label(Base58.encode(ix.data.copyOfRange(3, 35)))
-                    else -> throw IllegalArgumentException("SetAuthority 参数格式异常")
+                    else -> throw IllegalArgumentException("Malformed SetAuthority arguments")
                 }
-                InstructionView("变更代币账户权限 (SetAuthority)",
-                    listOf(Field("账户", acc(0), true), Field("变更的权限", kind, true), Field("新权限人", newAuthority, true)),
-                    Risk.DANGER, "可能把代币账户（或代币）的控制权交给他人")
+                InstructionView("Change token account authority (SetAuthority)",
+                    listOf(Field("Account", acc(0), true), Field("Authority changed", kind, true), Field("New authority holder", newAuthority, true)),
+                    Risk.DANGER, "May hand control of the token account (or the token) to someone else")
             }
             9 -> if (isOwn(msg, ix.accounts.getOrNull(1))) {
-                InstructionView("关闭代币账户", listOf(Field("代币账户", acc(0)), Field("余额退回到", acc(1), true)),
-                    note = "账户的租金（如果是 wSOL 账户，还包括其中的全部 SOL）退回到你自己的账户")
-            } else InstructionView("关闭代币账户", listOf(Field("代币账户", acc(0)), Field("余额转给", acc(1), true)), Risk.DANGER,
-                "租金会转给上面这个不属于本机的地址；如果这是 wSOL 账户，其中的全部 SOL 也会一起转给对方！",
-                headline = Headline("账户中的全部 SOL 余额", acc(1), RecipientStatus.UNKNOWN, alert = "⛔ 关闭账户，余额转给他人"))
+                InstructionView("Close token account", listOf(Field("Token account", acc(0)), Field("Balance returned to", acc(1), true)),
+                    note = "The rent of the account (and all SOL in it, if it is a wSOL account) returns to your own account")
+            } else InstructionView("Close token account", listOf(Field("Token account", acc(0)), Field("Balance sent to", acc(1), true)), Risk.DANGER,
+                "The rent goes to the address above, which is not on this device; if this is a wSOL account, all SOL in it goes there too!",
+                headline = Headline("the whole SOL balance of the account", acc(1), RecipientStatus.UNKNOWN, alert = "⛔ Closes the account and sends the balance to someone else"))
             8, 15 -> {
                 // Burn carries only the raw amount; BurnChecked adds the decimals.
                 val mint = raw(msg, ix.accounts.getOrNull(1))
                 val amount = if (d.u8(0) == 15) "${scale(d.u64(1), d.u8(9))} ${mint?.let { KnownTokens.symbol(it) } ?: ""}".trim()
-                    else "${d.u64(1)} 最小单位"
-                InstructionView("销毁代币 (Burn)", listOf(Field("代币账户", acc(0)), Field("代币", tokenLabel(acc(1))), Field("数量", amount, true)),
-                    Risk.DANGER, "代币会被永久销毁，无法找回",
-                    headline = Headline(amount, "销毁（永久消失）", RecipientStatus.UNKNOWN, alert = "⛔ 代币将被永久销毁"))
+                    else "${d.u64(1)} smallest units"
+                InstructionView("Burn tokens (Burn)", listOf(Field("Token account", acc(0)), Field("Token", tokenLabel(acc(1))), Field("Amount", amount, true)),
+                    Risk.DANGER, "The tokens are destroyed permanently and cannot be recovered",
+                    headline = Headline(amount, "burned (gone forever)", RecipientStatus.UNKNOWN, alert = "⛔ The tokens will be destroyed permanently"))
             }
-            17 -> InstructionView("同步 wSOL 余额 (SyncNative)", listOf(Field("账户", acc(0))))
+            17 -> InstructionView("Sync wSOL balance (SyncNative)", listOf(Field("Account", acc(0))))
             1, 16, 18 -> {
                 // InitializeAccount passes the owner as an account; InitializeAccount2/3 carry it in the data.
                 val owner = if (d.u8(0) == 1) acc(2) else label(Base58.encode(ix.data.copyOfRange(1, 33)))
-                InstructionView("初始化代币账户", listOf(Field("账户", acc(0)), Field("代币", tokenLabel(acc(1))), Field("所有者", owner)))
+                InstructionView("Initialize token account", listOf(Field("Account", acc(0)), Field("Token", tokenLabel(acc(1))), Field("Owner", owner)))
             }
-            else -> InstructionView("$prog 指令 #${d.u8(0)}", ix.accounts.indices.map { Field("账户 #$it", acc(it)) } + Field("数据", ix.data.toHexShort()),
-                Risk.DANGER, "未专门解析的代币指令（例如带手续费转账、铸币等），可能转走代币")
+            else -> InstructionView("$prog instruction #${d.u8(0)}", ix.accounts.indices.map { Field("Account #$it", acc(it)) } + Field("Data", ix.data.toHexShort()),
+                Risk.DANGER, "A token instruction that is not decoded (for example a transfer with fee, or minting); it may move tokens")
         }
     }
 
     private fun unknown(program: String, ix: Message.Instruction, acc: (Int) -> String) = InstructionView(
-        "未知程序调用",
-        listOf(Field("程序", program, true)) +
-            ix.accounts.indices.map { Field("账户 #$it", acc(it)) } +
-            Field("数据", ix.data.toHexShort()),
+        "Unknown program call",
+        listOf(Field("Program", program, true)) +
+            ix.accounts.indices.map { Field("Account #$it", acc(it)) } +
+            Field("Data", ix.data.toHexShort()),
         Risk.DANGER,
-        "无法解析此程序的指令，它可能执行任何操作（包括转走资产）。只有在你完全清楚这笔交易来源时才签名。",
+        "The instruction of this program cannot be decoded. It may do anything, including moving assets. Sign only if you know exactly where this transaction comes from.",
     )
 
     private class CreatedAta(val instruction: Message.Instruction, val ata: String, val owner: String, val mint: String, val tokenProgram: String, val valid: Boolean)
@@ -724,25 +724,25 @@ class Describer(
     private fun raw(msg: Message, index: Int?): String? =
         if (index != null && index < msg.accountKeys.size) Base58.encode(msg.accountKeys[index]) else null
 
-    private fun label(addr: String): String = ownAccounts[addr]?.let { "$addr（$it）" } ?: addr
+    private fun label(addr: String): String = ownAccounts[addr]?.let { "$addr ($it)" } ?: addr
 
     private fun account(msg: Message, index: Int): String {
         if (index < msg.accountKeys.size) {
             val addr = Base58.encode(msg.accountKeys[index])
-            return ownAccounts[addr]?.let { "$addr（$it）" } ?: addr
+            return ownAccounts[addr]?.let { "$addr ($it)" } ?: addr
         }
         var i = index - msg.accountKeys.size
         for (pass in 0..1) for (l in msg.lookups) {
             val list = if (pass == 0) l.writable else l.readonly
-            if (i < list.size) return "查找表 #${list[i]} @ ${Base58.encode(l.table).take(8)}…"
+            if (i < list.size) return "lookup table #${list[i]} @ ${Base58.encode(l.table).take(8)}…"
             i -= list.size
         }
-        return "(无效索引)"
+        return "(invalid index)"
     }
 
     private fun tokenLabel(mintField: String): String {
-        val mint = mintField.substringBefore('（')
-        return KnownTokens.symbol(mint)?.let { "$it  $mint" } ?: "$mint（未知代币，请核对地址）"
+        val mint = mintField.substringBefore(" (")
+        return KnownTokens.symbol(mint)?.let { "$it  $mint" } ?: "$mint (unknown token, check the address)"
     }
 
     companion object {
@@ -753,9 +753,9 @@ class Describer(
 
         /** Above a stake account's rent reserve (0.00228288 SOL for 200 bytes), with headroom for rent changes. */
         private val SPLIT_FUNDING_LIMIT: BigInteger = BigInteger.valueOf(3_000_000)
-        private const val SPLIT_FUNDING_NOTE = "存入拆分目标账户的 SOL 远超拆分所需的租金。拆分后这个账户的提取权限继承自原质押账户，" +
-            "离线无法确认原账户属于你：如果原账户的提取权限是他人，存入的 SOL 会被对方提走！"
-        private const val SPLIT_FUNDING_ALERT = "⛔ 存入金额远超拆分所需租金，提取权限无法离线确认"
+        private const val SPLIT_FUNDING_NOTE = "The SOL deposited into the split target account is far more than the rent a split needs. After the split the withdraw authority of this account comes from the original stake account, " +
+            "and it cannot be confirmed offline that the original account is yours: if its withdraw authority is someone else, they can take the deposited SOL!"
+        private const val SPLIT_FUNDING_ALERT = "⛔ The deposit is far more than the rent a split needs, and the withdraw authority cannot be confirmed offline"
 
         /** Shows control and invisible formatting characters (bidi overrides, zero-width) as escapes. */
         fun visible(text: String): String = buildString {
@@ -818,7 +818,7 @@ private class Bytes(private val b: ByteArray) {
 
 private fun ByteArray.toHexShort(): String {
     val hex = joinToString("") { "%02x".format(it) }
-    return if (hex.length > 160) hex.take(160) + "…（共 $size 字节）" else hex.ifEmpty { "(空)" }
+    return if (hex.length > 160) hex.take(160) + "… ($size bytes in total)" else hex.ifEmpty { "(empty)" }
 }
 
 /**
@@ -840,7 +840,7 @@ private fun cannotReassign(program: String, data: ByteArray): Boolean = when (pr
     else -> false
 }
 
-private const val ADDRESS_MATCH_ONLY = "经典 SPL Token 账户的所有者可以被转让，离线无法确认它现在的所有者"
+private const val ADDRESS_MATCH_ONLY = "The owner of a classic SPL Token account can be changed; its current owner cannot be confirmed offline"
 
 /** Rent of a token account: 165 bytes (SPL Token) ≈ 0.00204 SOL, slightly more for Token-2022 with extensions. */
-const val RENT_NOTE = "若该代币账户尚不存在，付款方要支付约 0.002 SOL 租金（关闭账户时可取回）"
+const val RENT_NOTE = "If this token account does not exist yet, the payer pays about 0.002 SOL of rent (returned when the account is closed)"

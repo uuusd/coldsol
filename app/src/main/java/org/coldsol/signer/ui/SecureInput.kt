@@ -71,7 +71,7 @@ fun SecretBox(
     val border = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
     Column(
         Modifier.fillMaxWidth()
-            .secret("$label（内容已隐藏）")
+            .secret("$label (content hidden)")
             .border(if (active) 2.dp else 1.dp, border, RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -112,7 +112,7 @@ fun ColumnScope.InAppKeyboard(
     onDone: (() -> Unit)? = null,
     enabled: (Char) -> Boolean = { true },
     spaceEnabled: () -> Boolean = { true },
-    spaceLabel: String = "空格",
+    spaceLabel: String = "space",
 ) {
     var shift by remember { mutableStateOf(Shift.OFF) }
     var shiftTapped by remember { mutableLongStateOf(0L) }
@@ -120,7 +120,7 @@ fun ColumnScope.InAppKeyboard(
     val rows = (if (symbols && !letters) SYMBOL_ROWS else LETTER_ROWS).split('\n')
     fun shifted(c: Char) = if (shift == Shift.OFF) c else c.uppercaseChar()
     Column(
-        Modifier.fillMaxWidth().secret("应用内键盘").background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
+        Modifier.fillMaxWidth().secret("In-app keyboard").background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val widest = rows.maxOf { it.length }
@@ -141,7 +141,7 @@ fun ColumnScope.InAppKeyboard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (!letters) {
                 Key(if (symbols) "ABC" else "?123", Modifier.weight(1.5f)) { symbols = !symbols; shift = Shift.OFF }
-                if (!symbols) Key(if (shift == Shift.LOCKED) "⇧ 锁定" else "⇧", Modifier.weight(1.5f), highlight = shift != Shift.OFF) {
+                if (!symbols) Key(if (shift == Shift.LOCKED) "⇧ lock" else "⇧", Modifier.weight(1.5f), highlight = shift != Shift.OFF) {
                     val now = SystemClock.uptimeMillis()
                     shift = shift.tapped(now - shiftTapped)
                     shiftTapped = now
@@ -149,7 +149,7 @@ fun ColumnScope.InAppKeyboard(
             }
             Key(spaceLabel, Modifier.weight(4f), enabled = spaceEnabled) { onSpace() }
             BackspaceKey(Modifier.weight(2f), onBackspace)
-            if (onDone != null) Key("完成", Modifier.weight(1.5f), highlight = true) { onDone() }
+            if (onDone != null) Key("Done", Modifier.weight(1.5f), highlight = true) { onDone() }
         }
     }
 }
@@ -160,7 +160,7 @@ fun SuggestionRow(words: List<String>, onPick: (String) -> Unit) {
     if (words.isEmpty()) return
     val scroll = remember(words) { ScrollState(0) }
     Row(
-        Modifier.secret("候选单词").horizontalScroll(scroll).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.secret("Suggested words").horizontalScroll(scroll).padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         words.forEach { w -> OutlinedButton(onClick = { onPick(w) }, contentPadding = PaddingValues(horizontal = 14.dp)) { Text(w, maxLines = 1) } }
@@ -176,7 +176,7 @@ fun WordGrid(label: String, entry: WordEntry, onSelect: (Int) -> Unit) {
     val broken = entry.broken
     Column(
         Modifier.fillMaxWidth()
-            .secret("$label（内容已隐藏）")
+            .secret("$label (content hidden)")
             .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
             .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
@@ -186,7 +186,7 @@ fun WordGrid(label: String, entry: WordEntry, onSelect: (Int) -> Unit) {
                 val active = i == entry.at
                 val color = when { active -> MaterialTheme.colorScheme.primary; i in broken -> DangerColor; else -> LocalContentColor.current }
                 Text(
-                    "${i + 1}. " + w + if (active) "▏" else if (w.isEmpty()) "＿" else "",
+                    "${i + 1}. " + w + if (active) "▏" else if (w.isEmpty()) "_" else "",
                     fontFamily = FontFamily.Monospace, fontSize = 15.sp, color = color, maxLines = 1,
                     modifier = Modifier.widthIn(min = 112.dp)
                         .then(if (active) Modifier.bringIntoViewRequester(activeInView) else Modifier)
@@ -227,7 +227,7 @@ private fun RowScope.BackspaceKey(modifier: Modifier, onBackspace: (repeated: Bo
     val view = LocalView.current
     val action by rememberUpdatedState(onBackspace)
     var held by remember { mutableStateOf(false) }
-    KeyFace("⌫ 删除", held, true, modifier.pointerInput(Unit) {
+    KeyFace("⌫ Delete", held, true, modifier.pointerInput(Unit) {
         awaitEachGesture {
             awaitFirstDown()
             held = true

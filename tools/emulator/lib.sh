@@ -18,11 +18,11 @@ PY
 }
 pin() { sleep 3; $U type 1234; $U key 66; sleep 3; }
 import_abandon() { # $1 = wallet name
-  $U tap "导入已有助记词" >/dev/null; $U wait "助记词" 10 >/dev/null; tap_edit 0
+  $U tap "Import recovery words" >/dev/null; $U wait "Recovery words" 10 >/dev/null; tap_edit 0
   for i in 1 2 3; do $U type "abandon abandon "; done; for i in 1 2 3 4 5; do $U type "abandon "; done; $U type "about"; $U key 111; sleep 1
-  $U tap "下一步" >/dev/null; $U wait "HAgk" 15 >/dev/null; tap_edit 0
+  $U tap "Next" >/dev/null; $U wait "HAgk" 15 >/dev/null; tap_edit 0
   $ADB shell "for i in \$(seq 1 12); do input keyevent 67; done"; $U type "$1"; $U key 111; sleep 1
-  $U tap "加密保存" >/dev/null; pin
+  $U tap "Encrypt and save" >/dev/null; pin
 }
 capture_sync() { # decodes the connect QR on screen into $S/frames/parts.txt
   rm -f $S/frames/f*.png; for i in $(seq -w 1 24); do $ADB exec-out screencap -p > $S/frames/f$i.png; done
@@ -33,7 +33,7 @@ inject() { # $1 = kind
   $ADB shell am start -n org.coldsol.signer/.ui.MainActivity --esa ur_parts "$(cat $S/frames/request.parts)" >/dev/null 2>&1; sleep 3
 }
 sign_and_verify() {
-  up; $U tap "验证身份并签名" >/dev/null; pin; $U wait "签名完成" 10 >/dev/null; sleep 1
+  up; $U tap "Authenticate and sign" >/dev/null; pin; $U wait "Signed" 10 >/dev/null; sleep 1
   $ADB exec-out screencap -p > $S/frames/sig.png; $JAVA -cp $ZX:$S/qrdec QrDecode $S/frames/sig.png > $S/frames/sig.txt
-  node $S/scripts/verify_sig.js $NM $S/frames 2>&1 | grep valid; $U tap "完成" 1 >/dev/null
+  node $S/scripts/verify_sig.js $NM $S/frames 2>&1 | grep valid; $U tap "Done" 1 >/dev/null
 }
