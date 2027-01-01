@@ -153,7 +153,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     private fun readBlob(): ByteArray {
         if (!file.exists()) throw UnavailableException("种子文件不存在")
         val blob = file.readBytes()
-        if (blob.size < 4 || blob[0] != VERSION || blob[1].toInt() !in 0..1) throw UnavailableException("种子文件格式无效")
+        if (!wellFormed(blob)) throw UnavailableException("加密的种子文件已损坏，这个钱包不能再签名。请用助记词重新导入，会自动修复这个钱包。")
         return blob
     }
 
@@ -192,6 +192,13 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
         fun legacy(context: Context) = SeedStore(context, "seed.enc", "coldsol-seed-key")
+        /**
+         * The exact layout [save] writes: a 12-byte IV, the 64-byte seed and a 16-byte tag. Anything else can never be
+         * decrypted and must count as lost, or the wallet could be neither repaired nor deleted.
+         */
+        internal fun wellFormed(blob: ByteArray): Boolean =
+            blob.size == 3 + 12 + 64 + 16 && blob[0] == VERSION && blob[1].toInt() in 0..1 && blob[2].toInt() == 12
+
         /** Overwrites a (ciphertext) file with zeros before deleting it. */
         fun wipeFile(f: File) {
             if (f.exists()) {

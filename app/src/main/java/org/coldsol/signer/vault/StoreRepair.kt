@@ -134,6 +134,11 @@ object StoreRepair {
 
     val SEED_FILE = Regex("seed-([0-9a-f]{8})\\.enc(\\.tmp)?")
 
+    /** Ids of complete seed files in [files] that are neither in the index nor part of an open journal entry. */
+    fun unrecorded(files: List<String>, ids: List<String>, journalled: List<String>): List<String> =
+        files.filter { !it.endsWith(".tmp") }.mapNotNull { if (it == "seed.enc") "w0" else SEED_FILE.matchEntire(it)?.groupValues?.get(1) }
+            .filter { it !in ids && it !in journalled }.sorted()
+
     /** Runs the repair; no failure escapes, so the wallet list always opens. Returns true when anything was wiped. */
     fun run(s: RepairStorage, idsKey: String): Boolean = runCatching {
         val files = s.seedFiles() ?: return false

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sparrowwallet.hummingbird.UR
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.coldsol.signer.crypto.Base58
 import org.coldsol.signer.solana.Describer
 import org.coldsol.signer.solana.InstructionView
@@ -53,11 +55,13 @@ private val AddressSize = 13.sp
 
 /**
  * Compact review: what leaves the wallet, to whom, and every warning fit on one screen; the full instruction list
- * is one tap away (opened automatically when something is red). Sign and reject stay fixed at the bottom.
+ * is one tap away (opened automatically when something is red). Sign and reject stay fixed at the bottom;
+ * signing needs every recipient and key value to have been on the screen (see [MustSee]).
  */
 @Composable
 fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onReject: () -> Unit, onSign: (manual: Map<String, KnownAta>) -> Unit) {
     var acknowledged by remember { mutableStateOf(false) }
+    val mustSee = remember { MustSee() }
     // Destination token accounts the user has matched to a typed wallet address.
     val manual = remember { mutableStateMapOf<String, KnownAta>() }
     val summary = (review as? Review.Transaction)?.summary
@@ -69,13 +73,13 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
     Page(
         if (summary != null) "审阅交易" else "审阅消息签名",
         onReject,
-        bottomBar = { SignBar(risk, needsAck, acknowledged, { acknowledged = it }, preUnlocked, onReject) { onSign(manual.toMap()) } },
+        bottomBar = { SignBar(mustSee, risk, needsAck, acknowledged, { acknowledged = it }, preUnlocked, onReject) { onSign(manual.toMap()) } },
     ) {
         if (summary != null) {
             if (!summary.usesDurableNonce) ExpiryTimer()
             // Warnings first: below several payments they would start off screen.
             RiskLines(summary)
-            SummaryCard(summary, manual)
+            SummaryCard(summary, manual, mustSee)
             Small("$walletName · ${review.account.label} · 最高手续费 ${Describer.lamportsToSol(summary.estimatedMaxFeeLamports)} SOL · ${summary.instructions.size} 条指令")
         } else {
             review as Review.OffchainMessage
@@ -110,9 +114,10 @@ private fun Small(text: String) {
 /** Fixed bottom bar: the acknowledgement (when needed) and side-by-side reject / sign buttons. */
 @Composable
 private fun ColumnScope.SignBar(
-    risk: Risk, needsAck: Boolean, acknowledged: Boolean, onAck: (Boolean) -> Unit,
+    mustSee: MustSee, risk: Risk, needsAck: Boolean, acknowledged: Boolean, onAck: (Boolean) -> Unit,
     preUnlocked: Boolean, onReject: () -> Unit, onSign: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     HorizontalDivider()
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -128,7 +133,8 @@ private fun ColumnScope.SignBar(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("拒绝") }
-            Button(
+            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("还有 ${mustSee.left} 项没看到，点此查看") }
+            else Button(
                 onClick = onSign,
                 enabled = !needsAck || acknowledged,
                 colors = if (risk == Risk.DANGER) ButtonDefaults.buttonColors(containerColor = DangerColor) else ButtonDefaults.buttonColors(),
@@ -152,7 +158,7 @@ private fun ExpiryTimer() {
 
 /** The few facts that matter most, in large type: amount, recipient and how sure we are about the recipient. */
 @Composable
-private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
+private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>, mustSee: MustSee) {
     val payments = s.instructions.filter { it.headline != null }
     val color = when (s.worstRisk) { Risk.DANGER -> DangerColor; Risk.WARN -> WarnColor; Risk.INFO -> Green }
     InfoCard(color = color.copy(alpha = 0.12f)) {
@@ -163,16 +169,16 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
             Text(if (creations.isEmpty()) "不转出资产" else "不转出代币，但可能支付建户租金", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Small(s.instructions.map { it.title }.filterNot { it in COMPUTE_TITLES }.distinct().joinToString("、"))
         }
-        payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual) }
+        payments.forEachIndexed { i, v -> if (i > 0) HorizontalDivider(); Payment(v, manual, i, mustSee) }
         if (unexplained.isNotEmpty()) {
             if (payments.isNotEmpty()) HorizontalDivider()
             Text(if (payments.isEmpty() && !s.freezesAssets) "无法确定资产影响" else "另有无法确定影响的操作",
                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
             Small(unexplained.map { it.title }.distinct().joinToString("、"))
             // The fields that decide the effect (delegate, amount, new authority, program) belong on the first screen.
-            unexplained.flatMap { v -> v.fields.filter { it.highlight } }.distinctBy { it.label to it.value }.forEach { f ->
+            unexplained.flatMap { v -> v.fields.filter { it.highlight } }.distinctBy { it.label to it.value }.forEachIndexed { i, f ->
                 Label(f.label)
-                Mono(f.value, fontSize = AddressSize)
+                Mono(f.value, fontSize = AddressSize, modifier = mustSee.mark("field $i"))
             }
         }
         if (s.freezesAssets) {
@@ -180,11 +186,11 @@ private fun SummaryCard(s: TxSummary, manual: MutableMap<String, KnownAta>) {
             Text("冻结资产", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = DangerColor)
             Small(s.instructions.filter { it.freezes }.map { it.title }.distinct().joinToString("、"))
         }
-        creations.forEach { c ->
+        creations.forEachIndexed { i, c ->
             HorizontalDivider()
             Text("新建代币账户", fontWeight = FontWeight.SemiBold)
             Label("账户所有者")
-            Mono(c.owner, fontSize = AddressSize)
+            Mono(c.owner, fontSize = AddressSize, modifier = mustSee.mark("owner $i"))
             Label("付款方")
             Mono(c.payer, fontSize = AddressSize)
             Small(RENT_NOTE + if (c.idempotent) "；已存在则不收取。" else "；账户已存在时这笔交易会失败。")
@@ -201,25 +207,26 @@ private const val OWNER_MAY_CHANGE = "经典 SPL Token 账户的所有者可以�
 private fun muted() = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
 
 @Composable
-private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>) {
+private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>, index: Int, mustSee: MustSee) {
     val h = v.headline!!
+    val seen = mustSee.mark("to $index")
     val check = v.recipientCheck
     val matched = check?.let { manual[it.destination] }?.owner
     Text("转出 ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     when {
         h.alert != null -> {
-            Mono(h.to, fontSize = AddressSize)
+            Mono(h.to, fontSize = AddressSize, modifier = seen)
             Text(h.alert, color = DangerColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
-        h.status == RecipientStatus.SELF && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("地址匹配：收款账户是本钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE", muted()) }
-        h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 本机自己的账户", Green) }
-        h.status == RecipientStatus.PROVEN && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("地址匹配：收款账户是这个钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE 请逐字核对钱包地址", muted()); History(h) }
-        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("✓ 已离线核对：收款账户属于这个钱包（本交易中先创建/校验了该账户，或为所有者不可变的 Token-2022 账户）。请逐字核对钱包地址", Green); History(h) }
-        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
-        matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize)
+        h.status == RecipientStatus.SELF && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("地址匹配：收款账户是本钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE", muted()) }
+        h.status == RecipientStatus.SELF -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ 本机自己的账户", Green) }
+        h.status == RecipientStatus.PROVEN && h.ownerMayChange -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("地址匹配：收款账户是这个钱包的标准代币账户（ATA）地址。$OWNER_MAY_CHANGE 请逐字核对钱包地址", muted()); History(h) }
+        h.status == RecipientStatus.PROVEN -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("✓ 已离线核对：收款账户属于这个钱包（本交易中先创建/校验了该账户，或为所有者不可变的 Token-2022 账户）。请逐字核对钱包地址", Green); History(h) }
+        h.status == RecipientStatus.DIRECT -> { Mono(h.to, highlight = true, fontSize = AddressSize, modifier = seen); Status("请逐字核对收款地址（不要只看首尾）", MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)); History(h) }
+        matched != null -> { Mono(matched, highlight = true, fontSize = AddressSize, modifier = seen)
             Status("已手动核对：收款账户是这个钱包的标准代币账户（ATA）地址。" + if (check?.tokenProgram == Programs.TOKEN) OWNER_MAY_CHANGE else "", muted()) }
         else -> {
-            Mono(h.to, fontSize = AddressSize)
+            Mono(h.to, fontSize = AddressSize, modifier = seen)
             Status(if (check != null) "⚠ 这是对方的代币账户，离线无法确定属于谁。输入对方钱包地址核对（之后会记住）：" else "⚠ 离线无法确定收款人", WarnColor)
         }
     }

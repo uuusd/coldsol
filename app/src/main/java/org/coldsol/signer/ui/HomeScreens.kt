@@ -224,7 +224,7 @@ fun WalletScreen(
         }
         var lost by remember(wallet) { mutableStateOf(false) }
         LaunchedEffect(wallet) { lost = withContext(Dispatchers.IO) { wallet.seedStore.isLost() } }
-        if (lost) Banner(Risk.DANGER, "这个钱包的系统密钥已失效（可能取消过锁屏），不能再签名。请用助记词重新导入，会自动修复这个钱包。修复前不要再往这里收款。")
+        if (lost) Banner(Risk.DANGER, "这个钱包的系统密钥已失效（可能取消过锁屏），或加密的种子文件已损坏，不能再签名。请用助记词重新导入，会自动修复这个钱包。修复前不要再往这里收款。")
         Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
             Icon(ColdIcons.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("同步到 Solflare", modifier = Modifier.padding(start = 6.dp))
@@ -315,7 +315,7 @@ fun WalletSettingsScreen(
         Label("删除钱包")
         Banner(Risk.DANGER, "删除后本机上这个钱包的加密种子会被清除，只能用备份恢复。其他钱包不受影响。")
         BackupReminder(wallet)
-        Label("输入 DELETE（或“删除”）并验证身份以确认。密钥已失效的钱包无法验证身份，输入后直接删除。")
+        Label("输入 DELETE（或“删除”）并验证身份以确认。密钥已失效或种子文件已损坏的钱包无法验证身份，输入后直接删除。")
         OutlinedTextField(confirmText, { confirmText = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedButton(onClick = onDelete, enabled = isDeleteWord(confirmText), modifier = Modifier.fillMaxWidth()) {
             Text("删除这个钱包")

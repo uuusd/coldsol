@@ -130,7 +130,7 @@ fun GenerateScreen(bip39: Bip39, onBack: () -> Unit, onNext: (List<String>) -> U
                     Row {
                         pair.forEachIndexed { col, w ->
                             val n = row * 2 + col + 1
-                            Text("%2d. %s".format(n, w), fontFamily = FontFamily.Monospace, modifier = Modifier.width(160.dp))
+                            Text("%2d. %s".format(java.util.Locale.US, n, w), fontFamily = FontFamily.Monospace, modifier = Modifier.width(160.dp))
                         }
                     }
                 }

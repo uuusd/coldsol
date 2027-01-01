@@ -184,10 +184,11 @@ fun formatAddresses(text: String, edge: Color): AnnotatedString = buildAnnotated
 }
 
 @Composable
-fun Mono(text: String, highlight: Boolean = false, groupAddresses: Boolean = true, fontSize: TextUnit = 14.sp, highlightColor: Color = Green) {
+fun Mono(text: String, highlight: Boolean = false, groupAddresses: Boolean = true, fontSize: TextUnit = 14.sp, highlightColor: Color = Green, modifier: Modifier = Modifier) {
     val hasAddress = groupAddresses && ADDRESS.containsMatchIn(text)
     Text(
         if (groupAddresses) formatAddresses(text, if (highlight) highlightColor else Purple) else AnnotatedString(text),
+        modifier = modifier,
         fontFamily = FontFamily.Monospace,
         fontSize = fontSize,
         // Addresses keep a neutral body so the coloured first/last groups stand out.
