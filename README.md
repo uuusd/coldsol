@@ -76,14 +76,14 @@ When upgrading from 0.1.0, the existing wallet automatically becomes "Wallet 1" 
 
 The review page is compact: one screen shows "send how much → to whom", the recipient check status and every risk warning, with Reject / Sign pinned to the bottom. Per-instruction details are under "Show all details" (expanded automatically when there is a red item).
 
-⚠️ Transactions built by Solflare use a recent blockhash and **expire after roughly 60–90 seconds**; the offline side cannot extend that. A timer bar at the top of the review page turns yellow at 45 s and red at 75 s. If it times out, just start the transaction again in Solflare.
+⚠️ Transactions built by Solflare use a recent blockhash and **expire after about 30 seconds**: the limit is 150 blocks, and a block now takes about 0.2 s. The offline side cannot extend that. A timer bar at the top of the review page counts from the moment the request was scanned and turns yellow at 10 s and red at 20 s. Unlock in advance (below) to save time, but never skip checking the recipient. If it times out, first check in Solflare that the transfer did not go through, then start it again.
 
-### Long passwords: pre-unlock
+### Unlock in advance
 
-Typing a long password eats most of that window. You can unlock first and then start the transaction, moving password entry before the clock starts:
+Typing the password eats most of that window. You can unlock first and then start the transaction, moving password entry before the clock starts:
 
-1. ColdSol Scan tab → **Pre-unlock** (pick the wallet if you have several) → enter the password.
-2. Start the transfer in Solflare, scan, review, tap "Sign (pre-unlocked)" — the signature QR appears immediately.
+1. ColdSol Scan tab → **Unlock in advance** (pick the wallet if you have several) → enter the password.
+2. Start the transfer in Solflare, scan, review, tap "Sign (already unlocked)" — the signature QR appears immediately.
 
 The unlocked seed lives only in memory and is wiped as soon as any of these happens: one transaction is signed, 3 minutes pass, you tap "Lock", the screen turns off, or you leave the app. The screen stays on while unlocked. Risk-confirmation rules are unchanged.
 

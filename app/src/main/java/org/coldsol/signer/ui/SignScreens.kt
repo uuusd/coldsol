@@ -1,5 +1,6 @@
 package org.coldsol.signer.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -144,17 +145,27 @@ private fun ColumnScope.SignBar(
     }
 }
 
-/** Elapsed time since the request was scanned: Solflare's recent blockhash expires after roughly 60–90 s. */
+/**
+ * Elapsed time since the request was scanned. A recent blockhash is valid for 150 blocks: about 30 s since Solana's
+ * block time went down to about 0.2 s. Scanning took some of that, and so will sending it, so the colours change early.
+ */
 @Composable
 private fun ExpiryTimer() {
     var seconds by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { while (true) { delay(1000); seconds++ } }
-    val color = when { seconds >= 75 -> DangerColor; seconds >= 45 -> WarnColor; else -> Green }
+    LaunchedEffect(Unit) {
+        val start = SystemClock.elapsedRealtime()
+        while (true) { delay(250); seconds = ((SystemClock.elapsedRealtime() - start) / 1000).toInt() }
+    }
+    val color = when { seconds >= EXPIRY_DANGER_S -> DangerColor; seconds >= EXPIRY_WARN_S -> WarnColor; else -> Green }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LinearProgressIndicator(progress = { (seconds / 90f).coerceAtMost(1f) }, color = color, modifier = Modifier.weight(1f))
-        Text(if (seconds < 90) "${seconds}s / ~90s" else "It may have expired; create it again in Solflare", color = color, fontSize = SmallSize)
+        LinearProgressIndicator(progress = { (seconds / EXPIRY_S.toFloat()).coerceAtMost(1f) }, color = color, modifier = Modifier.weight(1f))
+        Text(if (seconds < EXPIRY_S) "${seconds}s / ~${EXPIRY_S}s" else "It has probably expired; create it again in Solflare", color = color, fontSize = SmallSize)
     }
 }
+
+private const val EXPIRY_S = 30
+private const val EXPIRY_WARN_S = 10
+private const val EXPIRY_DANGER_S = 20
 
 /** The few facts that matter most, in large type: amount, recipient and how sure we are about the recipient. */
 @Composable

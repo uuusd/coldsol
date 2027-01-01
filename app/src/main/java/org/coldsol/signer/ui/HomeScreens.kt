@@ -134,8 +134,8 @@ fun ScanTab(
 }
 
 /**
- * Solflare's transaction expires about 60–90 s after it is built. Typing a long password after reviewing eats
- * most of that, so the password can be entered first, before starting the transfer in Solflare.
+ * Solflare's transaction expires about 30 s after it is built. Typing the password after reviewing eats most of
+ * that, so it can be entered first, before starting the transfer in Solflare.
  */
 @Composable
 private fun PreUnlockCard(wallets: List<Wallet>, unlocked: UnlockState?, onUnlock: (Wallet) -> Unit, onLock: () -> Unit) {
@@ -150,11 +150,11 @@ private fun PreUnlockCard(wallets: List<Wallet>, unlocked: UnlockState?, onUnloc
             }
             Label("Now create the transaction in Solflare. After scanning and reviewing it, sign without entering the password again.")
         } else {
-            Text("Long password? Unlock before you create the transaction", fontWeight = FontWeight.SemiBold)
-            Label("Enter the password here first, then create the transaction in Solflare. Within 3 minutes you can sign without entering it again. One signature, turning off the screen or leaving the app locks immediately.")
+            Text("Unlock first: Solana transactions expire in about 30 seconds", color = WarnColor, fontWeight = FontWeight.SemiBold)
+            Label("Unlock here, then create the transaction in Solflare: you can sign once within 3 minutes without entering the password again. Turning off the screen or leaving the app locks immediately.")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 wallets.forEach { w ->
-                    OutlinedButton(onClick = { onUnlock(w) }) { Text(if (wallets.size == 1) "Unlock in advance" else w.name) }
+                    Button(onClick = { onUnlock(w) }) { Text(if (wallets.size == 1) "Unlock in advance" else w.name) }
                 }
             }
         }
