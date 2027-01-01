@@ -30,6 +30,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +46,7 @@ import org.coldsol.signer.crypto.toHex
 import org.coldsol.signer.solana.Risk
 import org.coldsol.signer.ur.KeystoneUr
 import org.coldsol.signer.vault.PathScheme
+import org.coldsol.signer.vault.DamagedRecord
 import org.coldsol.signer.vault.Wallet
 
 enum class Tab(val label: String) { WALLETS("钱包"), SCAN("扫描"), SETTINGS("设置") }
@@ -63,11 +68,14 @@ fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) {
 }
 
 @Composable
-fun WalletsTab(wallets: List<Wallet>, damaged: Int, onOpen: (Wallet) -> Unit, onAdd: () -> Unit) {
+fun WalletsTab(wallets: List<Wallet>, damaged: List<DamagedRecord>, onOpen: (Wallet) -> Unit, onAdd: () -> Unit, onDamaged: () -> Unit) {
     Page("钱包", bottomInset = false, actions = {
         IconButton(onClick = onAdd) { Icon(ColdIcons.Add, contentDescription = "添加钱包") }
     }) {
-        if (damaged > 0) Banner(Risk.DANGER, "有 $damaged 个钱包的本机记录损坏或不完整，已停止显示它的地址，以免收款到错误地址。数据没有删除。请用助记词重新导入，并核对账户 1 的地址。")
+        if (damaged.isNotEmpty()) {
+            Banner(Risk.DANGER, "有 ${damaged.size} 个钱包的本机记录损坏或不完整，已停止显示它的地址，以免收款到错误地址。数据没有删除。请先用助记词重新导入，核对账户 1 的地址，再移除损坏的记录。")
+            OutlinedButton(onClick = onDamaged, modifier = Modifier.fillMaxWidth()) { Text("移除损坏的记录") }
+        }
         wallets.forEach { w ->
             ListCard {
                 ListRow(
@@ -87,6 +95,27 @@ fun WalletsTab(wallets: List<Wallet>, damaged: Int, onOpen: (Wallet) -> Unit, on
 
 /** Pre-unlocked wallet shown on the scan tab: its name and the seconds left before it locks itself. */
 class UnlockState(val walletName: String, val secondsLeft: Long)
+
+@Composable
+fun DamagedScreen(records: List<DamagedRecord>, onBack: () -> Unit, onRemove: (DamagedRecord) -> Unit) {
+    Page("损坏的记录", onBack) {
+        Banner(Risk.DANGER, "移除后，本机上这条记录的加密种子会被永久清除，只能用助记词恢复。请先用助记词（和 BIP39 密码，如果有）重新导入这个钱包，并核对账户 1 的地址。")
+        records.forEach { r ->
+            key(r.id) {
+                var confirm by remember { mutableStateOf("") }
+                InfoCard {
+                    Text(r.name, fontWeight = FontWeight.SemiBold)
+                    Label("记录编号 ${r.id}")
+                    Label("输入 DELETE（或“删除”）以确认。种子还能解密时，需要验证身份。")
+                    OutlinedTextField(confirm, { confirm = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { onRemove(r) }, enabled = isDeleteWord(confirm), modifier = Modifier.fillMaxWidth()) { Text("移除这条记录") }
+                }
+            }
+        }
+    }
+}
+
+private fun isDeleteWord(s: String) = s.trim().let { it == "DELETE" || it == "删除" }
 
 @Composable
 fun ScanTab(
@@ -193,6 +222,9 @@ fun WalletScreen(
                 }
             }
         }
+        var lost by remember(wallet) { mutableStateOf(false) }
+        LaunchedEffect(wallet) { lost = withContext(Dispatchers.IO) { wallet.seedStore.isLost() } }
+        if (lost) Banner(Risk.DANGER, "这个钱包的系统密钥已失效（可能取消过锁屏），不能再签名。请用助记词重新导入，会自动修复这个钱包。修复前不要再往这里收款。")
         Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
             Icon(ColdIcons.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
             Text("同步到 Solflare", modifier = Modifier.padding(start = 6.dp))
@@ -283,9 +315,9 @@ fun WalletSettingsScreen(
         Label("删除钱包")
         Banner(Risk.DANGER, "删除后本机上这个钱包的加密种子会被清除，只能用备份恢复。其他钱包不受影响。")
         BackupReminder(wallet)
-        Label("输入 DELETE（或“删除”）并验证身份以确认。")
+        Label("输入 DELETE（或“删除”）并验证身份以确认。密钥已失效的钱包无法验证身份，输入后直接删除。")
         OutlinedTextField(confirmText, { confirmText = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedButton(onClick = onDelete, enabled = confirmText.trim().let { it == "DELETE" || it == "删除" }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onDelete, enabled = isDeleteWord(confirmText), modifier = Modifier.fillMaxWidth()) {
             Text("删除这个钱包")
         }
     }

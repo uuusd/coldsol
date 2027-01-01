@@ -3,6 +3,7 @@ package org.coldsol.signer.vault
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.system.Os
@@ -10,6 +11,8 @@ import android.system.OsConstants
 import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -42,13 +45,21 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
 
     /** Creates a key in the unused slot and returns a cipher ready to encrypt (after authentication). */
     fun newEncryptCipher(pinOnly: Boolean): PendingKey {
-        val slot = if (exists()) 1 - currentSlot() else 0
+        // An unreadable file protects nothing any more: either slot will do.
+        val slot = if (exists()) 1 - (runCatching { currentSlot() }.getOrNull() ?: 1) else 0
         keyStore().deleteEntry(alias(slot))
         val (key, strongBox) = generateKey(alias(slot), pinOnly)
         return PendingKey(Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }, slot, strongBox)
     }
 
+    /** Removes a key from [newEncryptCipher] that will not be used, e.g. because the prompt was cancelled. */
+    fun discard(pending: PendingKey) {
+        if (runCatching { currentSlot() }.getOrNull() != pending.slot) keyStore().deleteEntry(alias(pending.slot))
+    }
+
     fun save(pending: PendingKey, authenticatedCipher: Cipher, seed: ByteArray) {
+        // The file must never be rewritten under the slot it already uses: its key would be deleted below.
+        check(runCatching { currentSlot() }.getOrNull() != pending.slot) { "密钥槽位已经变化，操作没有完成，请重试" }
         val ct = authenticatedCipher.doFinal(seed)
         val iv = authenticatedCipher.iv
         val tmp = File(file.parentFile, file.name + ".tmp")
@@ -65,17 +76,29 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
 
     fun decryptCipher(): Cipher {
         val blob = readBlob()
-        val key = keyStore().getKey(alias(blob[1].toInt()), null) as? SecretKey
-            ?: throw UnavailableException("密钥丢失，请用助记词重新导入")
-        return Cipher.getInstance(TRANSFORMATION).apply {
-            init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob, 3, blob[2].toInt()))
+        try {
+            val key = keyStore().getKey(alias(blob[1].toInt()), null) as? SecretKey ?: throw UnavailableException(KEY_GONE)
+            return Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob, 3, blob[2].toInt()))
+            }
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            throw UnavailableException(KEY_GONE)
+        } catch (e: UnrecoverableKeyException) {
+            // getKey() reports an invalidated key like this, without a cause. With a cause it is a Keystore failure
+            // that may be temporary.
+            if (e.cause == null || e.cause is KeyPermanentlyInvalidatedException) throw UnavailableException(KEY_GONE)
+            throw e
         }
     }
+
+    /** The seed can never be decrypted again; false when that is not certain. */
+    fun isLost(): Boolean = try { decryptCipher(); false } catch (_: UnavailableException) { true } catch (_: Exception) { false }
 
     fun load(authenticatedCipher: Cipher): ByteArray {
         val blob = readBlob()
         val start = 3 + blob[2].toInt()
-        return authenticatedCipher.doFinal(blob, start, blob.size - start)
+        return try { authenticatedCipher.doFinal(blob, start, blob.size - start) }
+        catch (e: AEADBadTagException) { throw UnavailableException("加密的种子文件已损坏，无法解密。请在钱包设置里删除这个钱包，再用助记词重新导入。") }
     }
 
     fun wipe() {
@@ -164,6 +187,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
     private fun alias(slot: Int) = "$aliasPrefix-$slot"
 
     companion object {
+        private const val KEY_GONE = "系统密钥已失效（可能取消过锁屏），这个钱包不能再签名。请用助记词重新导入，会自动修复这个钱包。"
         private const val VERSION: Byte = 2
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
 

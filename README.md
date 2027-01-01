@@ -21,7 +21,7 @@ Online phone (Solflare)                      Offline phone (ColdSol)
 1. Download `coldsol-<version>.apk` from [GitHub Releases](../../releases) and **verify it** on your computer (see "Verifying the APK" below). Copy it to the offline phone over USB (file-transfer mode), open it in the Files app and install. You can also build it yourself (see "Building from source").
 2. After installing, you can confirm in GrapheneOS's app info that the app has **no Network permission** (the manifest never requests `INTERNET`).
 3. The offline phone must have a screen-lock PIN/password, otherwise wallets cannot be saved.
-4. ⚠️ **Never disable the screen lock or set it to "None" afterwards**: Android immediately and permanently invalidates every Keystore key that requires authentication, so the encrypted seed can no longer be decrypted and you will have to re-import your mnemonic. Changing the PIN/password itself (while keeping a lock) is fine.
+4. ⚠️ **Never disable the screen lock or set it to "None" afterwards**: Android immediately and permanently invalidates every Keystore key that requires authentication, so the encrypted seed can no longer be decrypted and you will have to re-import your mnemonic. Re-importing the same mnemonic repairs the existing wallet in place. Changing the PIN/password itself (while keeping a lock) is fine.
 
 ## Verifying the APK
 

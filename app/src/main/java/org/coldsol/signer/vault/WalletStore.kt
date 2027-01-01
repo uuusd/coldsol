@@ -27,6 +27,9 @@ class Wallet(
     val seedStore: SeedStore,
 )
 
+/** A recorded wallet that cannot be shown, see [WalletStore.damaged]. */
+class DamagedRecord(val id: String, val name: String)
+
 /**
  * All wallets on this device. Public, non-secret data (fingerprint, scheme, public keys) is cached
  * in preferences so lists and connect QRs can be shown without unlocking any seed.
@@ -51,9 +54,10 @@ class WalletStore private constructor(private val context: Context) {
     val wallets: List<Wallet> get() = cache ?: ids().filter { seedStore(it).exists() }.mapNotNull(::read).also { cache = it }
 
     /** Recorded wallets that cannot be shown: unreadable or damaged record, or missing seed file. Nothing is deleted. */
-    val damaged: Int get() = ids().size - wallets.size
+    val damaged: List<DamagedRecord> get() = ids().filter { id -> wallets.none { it.id == id } }
+        .map { DamagedRecord(it, prefs.all["$it.name"] as? String ?: it) }
 
-    val isEmpty: Boolean get() = wallets.isEmpty() && damaged == 0
+    val isEmpty: Boolean get() = wallets.isEmpty() && damaged.isEmpty()
 
     fun find(id: String): Wallet? = wallets.firstOrNull { it.id == id }
 
@@ -92,7 +96,8 @@ class WalletStore private constructor(private val context: Context) {
     fun defaultName(): String = "钱包 ${ids().size + 1}"
 
     fun seedStore(id: String): SeedStore =
-        if (prefs.getBoolean("$id.legacy", false)) SeedStore.legacy(context) else SeedStore.forWallet(context, id)
+        // "w0" is always the legacy wallet, also when its record is damaged.
+        if (id == "w0" || prefs.getBoolean("$id.legacy", false)) SeedStore.legacy(context) else SeedStore.forWallet(context, id)
 
     /**
      * Encrypts the seed with an authenticated cipher from [SeedStore.newEncryptCipher] and records the wallet.
@@ -140,6 +145,7 @@ class WalletStore private constructor(private val context: Context) {
 
     /** Re-encrypts an already decrypted seed under a new key with different authentication rules. */
     @Synchronized fun rekey(wallet: Wallet, pending: SeedStore.PendingKey, authenticatedCipher: Cipher, seed: ByteArray, pinOnly: Boolean) {
+        check(wallet.id in ids()) { "钱包已经被删除" }
         wallet.seedStore.save(pending, authenticatedCipher, seed)
         // The new key is already in use: on a failed write, correct the restored setting from the Keystore.
         try { prefs.commitOrRestore { putBoolean("${wallet.id}.strongbox", pending.strongBox).putBoolean("${wallet.id}.pin_only", pinOnly) } }
@@ -172,22 +178,24 @@ class WalletStore private constructor(private val context: Context) {
         return ok
     }
 
-    @Synchronized fun delete(wallet: Wallet) {
+    /** Removes a wallet or a damaged record, with its encrypted seed and key. */
+    @Synchronized fun delete(id: String) {
+        val seeds = seedStore(id) // before its record, which says where the seed is, is gone
         // Forget the wallet first: if that write fails nothing is lost and the wallet stays usable.
         // Journalled first, so a delete interrupted after the index write is finished at the next start.
-        val entry = Journal.Entry(Journal.Op.DELETE, wallet.id, Journal.generation(prefs, KEY_IDS))
+        val entry = Journal.Entry(Journal.Op.DELETE, id, Journal.generation(prefs, KEY_IDS))
         Journal.add(journal, entry)
-        val gone = prefs.all.keys.filter { it.startsWith("${wallet.id}.") }
+        val gone = prefs.all.keys.filter { it.startsWith("$id.") }
         try {
-            prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - wallet.id).joinToString(",")) }
+            prefs.commitOrRestore { gone.forEach { remove(it) }; putString(KEY_IDS, (ids() - id).joinToString(",")) }
         } catch (e: StorageException) {
             Journal.remove(journal, entry)
             throw e
         }
         cache = null
-        wallet.seedStore.wipe()
+        seeds.wipe()
         // The journal entry stays until the delete is complete on disk; the next start retries what is left.
-        if (finishDelete(wallet.id)) Journal.remove(journal, entry)
+        if (finishDelete(id)) Journal.remove(journal, entry)
     }
 
     /**
