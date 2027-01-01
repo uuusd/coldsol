@@ -47,17 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.google.zxing.BarcodeFormat
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
 import com.google.zxing.EncodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.NotFoundException
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.sparrowwallet.hummingbird.UR
 import org.coldsol.signer.ur.KeystoneUr
+import org.coldsol.signer.ur.QrReader
 import org.coldsol.signer.ur.UrSession
 import com.sparrowwallet.hummingbird.UREncoder
 import kotlinx.coroutines.delay
@@ -182,9 +177,7 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                     val provider = providerFuture.get()
                     cameraProvider = provider
                     val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
-                    val reader = MultiFormatReader().apply {
-                        setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE)))
-                    }
+                    val reader = QrReader()
                     // The default 640x480 analysis frames are too coarse for dense animated QRs; 720p decodes them reliably.
                     val resolution = ResolutionSelector.Builder()
                         .setResolutionStrategy(ResolutionStrategy(android.util.Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
@@ -203,15 +196,13 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                                 buf.position(row * plane.rowStride)
                                 buf.get(y, row * w, w)
                             }
-                            val text = try {
-                                reader.decodeWithState(BinaryBitmap(HybridBinarizer(PlanarYUVLuminanceSource(y, w, h, 0, 0, w, h, false)))).text
-                            } catch (_: NotFoundException) { null } finally { reader.reset() }
+                            val text = reader.read(y, w, h)
                             if (text != null) {
                                 val step = if (!text.lowercase().startsWith("ur:")) null else session.receive(text)
                                 ContextCompat.getMainExecutor(ctx).execute {
                                     if (done) return@execute
                                     when (step) {
-                                        null -> hint = "This is not a signing QR code of Solflare. Point the camera at the animated QR code in Solflare"
+                                        null -> hint = "Not a Solflare signing QR code"
                                         is UrSession.Step.Ignored -> hint = step.reason
                                         is UrSession.Step.Progress -> { hint = null; progress = step.fraction }
                                         is UrSession.Step.Done -> { done = true; onResult(step.ur) }
@@ -235,11 +226,11 @@ fun UrScanner(onResult: (UR) -> Unit, onError: (String) -> Unit) {
                 view
             },
         )
-        LinearProgressIndicator(progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        Text(
-            if (progress > 0) "${(progress * 100).toInt()}% received, keep pointing at the animated QR code" else "Point the camera at the QR code shown by Solflare",
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        // Only a request split over several QR codes has progress to show.
+        if (progress > 0) {
+            LinearProgressIndicator(progress = { progress.toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            Text("${(progress * 100).toInt()}%", modifier = Modifier.padding(top = 4.dp))
+        }
         hint?.let { Text(it, color = WarnColor, modifier = Modifier.padding(top = 4.dp)) }
         if (camera?.cameraInfo?.hasFlashUnit() == true) {
             OutlinedButton(onClick = { torch = !torch; camera?.cameraControl?.enableTorch(torch) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {

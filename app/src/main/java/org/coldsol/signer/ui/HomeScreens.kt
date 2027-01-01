@@ -128,7 +128,6 @@ fun ScanTab(
 ) {
     Page("Scan a signing request", bottomInset = false) {
         PreUnlockCard(wallets, unlocked, onUnlock, onLock)
-        Label("Scan the animated QR code shown by Solflare")
         UrScanner(onResult = onScanned, onError = onError)
     }
 }
@@ -148,10 +147,8 @@ private fun PreUnlockCard(wallets: List<Wallet>, unlocked: UnlockState?, onUnloc
                 }
                 OutlinedButton(onClick = onLock) { Text("Lock") }
             }
-            Label("Now create the transaction in Solflare. After scanning and reviewing it, sign without entering the password again.")
         } else {
             Text("Unlock first: Solana transactions expire in about 30 seconds", color = WarnColor, fontWeight = FontWeight.SemiBold)
-            Label("Unlock here, then create the transaction in Solflare: you can sign once within 3 minutes without entering the password again. Turning off the screen or leaving the app locks immediately.")
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 wallets.forEach { w ->
                     Button(onClick = { onUnlock(w) }) { Text(if (wallets.size == 1) "Unlock in advance" else w.name) }

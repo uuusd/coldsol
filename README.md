@@ -66,7 +66,7 @@ When upgrading from 0.1.0, the existing wallet automatically becomes "Wallet 1" 
 
 ## Signing
 
-1. Start a transfer in Solflare; it displays an animated QR code.
+1. Start a transfer in Solflare; it displays a QR code.
 2. Open ColdSol's Scan tab.
 3. **Review**: the top of the page shows "send how much → to whom" in large type, and whether the recipient was verified offline (✓). Per-instruction details follow. Red cards mean high risk (unknown program, Approve, SetAuthority, Assign, unconfirmable recipient, …) and need an extra confirmation checkbox before you can sign.
    - Addresses are shown in groups of 4 with the first and last groups highlighted. Check the whole address, not just the start and end — that habit is exactly what address-poisoning attacks exploit.
