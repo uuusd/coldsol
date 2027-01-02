@@ -84,7 +84,7 @@ private val operation = AtomicBoolean(false)
  * (another tab, a rejected request, another wallet's request, settings) it is wiped at once.
  */
 private fun Screen.keepsUnlocked(walletId: String) =
-    this == Screen.Tabs(Tab.SCAN) || (this is Screen.ReviewRequest && this.walletId == walletId)
+    this == Screen.Tabs(Tab.SCAN) || (this is Screen.ReviewRequest && this.walletId == walletId && review is Review.Transaction)
 
 class MainActivity : FragmentActivity() {
     // Debug-only injected QR parts; a state so a new injection reaches the running UI without rebuilding it.
@@ -393,7 +393,7 @@ private fun App(activity: FragmentActivity, store: WalletStore, addressBook: Add
             is Screen.ReviewRequest -> {
                 val w = store.find(s.walletId)
                 // Keyed by request so a risk acknowledgement or manual recipient match never carries over to another request.
-                val pre = session?.takeIf { it.walletId == s.walletId && it.isActive }
+                val pre = session?.takeIf { it.isActive && screen.keepsUnlocked(it.walletId) }
                 if (w == null) home() else key(s.request) { ReviewScreen(s.review, w.name, preUnlocked = pre != null, onReject = home, onSign = { manual ->
                     run {
                         val started = stops

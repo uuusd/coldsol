@@ -234,6 +234,6 @@ fun ConfigureScreen(
         Button(onClick = { onSave(effectivePass, scheme, pinOnly, name.trim().ifEmpty { defaultName }) }, enabled = valid && preview != null, modifier = Modifier.fillMaxWidth()) {
             Text("Encrypt and save")
         }
-        Label("Saving needs authentication. The seed is encrypted with a key in the system keystore (StrongBox secure element if available, otherwise TEE); the wallet page then shows the actual level. Every signature needs authentication again.")
+        Label("Saving needs authentication. The seed is encrypted with a key in the system keystore (StrongBox secure element if available, otherwise TEE); the wallet page then shows the actual level. Every signature needs its own authentication, on the spot or (transactions only) unlocked up to 3 minutes before.")
     }
 }

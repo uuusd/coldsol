@@ -45,8 +45,7 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
 
     /** Creates a key in the unused slot and returns a cipher ready to encrypt (after authentication). */
     fun newEncryptCipher(pinOnly: Boolean): PendingKey {
-        // An unreadable file protects nothing any more: either slot will do.
-        val slot = if (exists()) 1 - (runCatching { currentSlot() }.getOrNull() ?: 1) else 0
+        val slot = unusedSlot(::currentSlot)
         keyStore().deleteEntry(alias(slot))
         val (key, strongBox) = generateKey(alias(slot), pinOnly)
         return PendingKey(Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }, slot, strongBox)
@@ -198,6 +197,14 @@ class SeedStore(context: Context, fileName: String, private val aliasPrefix: Str
          */
         internal fun wellFormed(blob: ByteArray): Boolean =
             blob.size == 3 + 12 + 64 + 16 && blob[0] == VERSION && blob[1].toInt() in 0..1 && blob[2].toInt() == 12
+
+        /**
+         * The slot a new key may take. Slot 0 is the fallback only when the file is known to be missing or damaged and so
+         * protects nothing any more. Any other failure to read it is passed on: the key in the guessed slot could be the
+         * one that still decrypts the seed, and it is deleted before the new one is made.
+         */
+        internal fun unusedSlot(currentSlot: () -> Int): Int =
+            try { 1 - currentSlot() } catch (_: UnavailableException) { 0 }
 
         /** Overwrites a (ciphertext) file with zeros before deleting it. */
         fun wipeFile(f: File) {

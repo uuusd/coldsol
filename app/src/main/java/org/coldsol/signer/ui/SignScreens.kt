@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -89,12 +90,12 @@ fun ReviewScreen(review: Review, walletName: String, preUnlocked: Boolean, onRej
             review.header?.let { header ->
                 InfoCard {
                     Label("Standard off-chain message header")
-                    header.forEach { (k, v) -> Label(k); Mono(v, groupAddresses = false, fontSize = SmallSize) }
+                    header.forEach { (k, v) -> Label(k); Mono(v, groupAddresses = false, fontSize = SmallSize, modifier = mustSee.mark("header $k")) }
                 }
             }
             InfoCard {
                 Label((if (review.text != null) "Message" else "Message (not text, hexadecimal)") + " · the signature covers all ${review.size} bytes")
-                Mono(review.text ?: review.hex, groupAddresses = false, fontSize = AddressSize)
+                Mono(review.text ?: review.hex, groupAddresses = false, fontSize = AddressSize, modifier = mustSee.mark("message"))
             }
             Small("$walletName · ${review.account.label}")
         }
@@ -119,6 +120,7 @@ private fun ColumnScope.SignBar(
     preUnlocked: Boolean, onReject: () -> Unit, onSign: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { 300.dp.toPx() }
     HorizontalDivider()
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -134,7 +136,7 @@ private fun ColumnScope.SignBar(
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = onReject, modifier = Modifier.weight(1f)) { Text("Reject") }
-            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext() } }, modifier = Modifier.weight(2f)) { Text("${mustSee.left} not seen yet, tap to view") }
+            if (mustSee.left > 0) Button(onClick = { scope.launch { mustSee.showNext(step) } }, modifier = Modifier.weight(2f)) { Text("${mustSee.left} not seen yet, tap to view") }
             else Button(
                 onClick = onSign,
                 enabled = !needsAck || acknowledged,
@@ -223,7 +225,12 @@ private fun Payment(v: InstructionView, manual: MutableMap<String, KnownAta>, in
     val seen = mustSee.mark("to $index")
     val check = v.recipientCheck
     val matched = check?.let { manual[it.destination] }?.owner
-    Text("Send ${h.amount}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Text("Send ${h.amount}" + (if (h.unknownToken != null) " of an unknown token" else ""), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    h.unknownToken?.let {
+        Label("Token address (not in the built-in list)")
+        Mono(it, fontSize = AddressSize, modifier = mustSee.mark("token $index"))
+        Label("Recipient")
+    }
     when {
         h.alert != null -> {
             Mono(h.to, fontSize = AddressSize, modifier = seen)

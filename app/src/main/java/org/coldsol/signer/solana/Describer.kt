@@ -42,6 +42,8 @@ class Headline(
      * are created with ImmutableOwner, and an ATA created or checked earlier in this transaction is proven.
      */
     val ownerMayChange: Boolean = false,
+    /** Mint address (or lookup table entry) of a token without a built-in name: [amount] alone does not say what is sent. */
+    val unknownToken: String? = null,
 ) {
     /** The recipient address is known exactly (it may still be the wrong one; see [status]). */
     val resolved: Boolean get() = status != RecipientStatus.UNKNOWN
@@ -183,6 +185,9 @@ class Describer(
         }
 
         val recipients = checkRecipients(views)
+        views.mapNotNull { it.headline?.unknownToken }.distinct().forEach {
+            warnings += Risk.WARN to "Unknown token $it: its name cannot be confirmed offline, and a fake token can use any name. Compare this token address with the one you mean to send."
+        }
 
         val token2022Transfer = msg.instructions.any { ix ->
             Base58.encode(msg.accountKeys[ix.programIdIndex]) == Programs.TOKEN_2022 && ix.data.firstOrNull()?.toInt() in setOf(3, 12)
@@ -245,11 +250,11 @@ class Describer(
             val count = history[addr] ?: 0
             val alike = if (count == 0) lookAlike(addr) else null
             if (alike == null) {
-                InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count, ownerMayChange = h.ownerMayChange), v.freezes)
+                InstructionView(v.title, v.fields, v.risk, v.note, v.recipientCheck, Headline(h.amount, h.to, h.status, timesBefore = count, ownerMayChange = h.ownerMayChange, unknownToken = h.unknownToken), v.freezes)
             } else {
                 val text = "Possible address poisoning: same start and end as ${alike.second} ${alike.first}, but not the same address!"
                 InstructionView(v.title, v.fields, Risk.DANGER, text + (v.note?.let { " ($it)" } ?: ""), v.recipientCheck,
-                    Headline(h.amount, h.to, h.status, "⛔ $text", ownerMayChange = h.ownerMayChange), v.freezes)
+                    Headline(h.amount, h.to, h.status, "⛔ $text", ownerMayChange = h.ownerMayChange, unknownToken = h.unknownToken), v.freezes)
             }
         }
         return recipients.distinct()
@@ -583,7 +588,7 @@ class Describer(
                         headline = Headline(rawAmount, "token account ${acc(1)}", RecipientStatus.UNKNOWN))
                     c != null -> InstructionView("Transfer token ($prog)", listOf(walletField(c.owner, mayChange), Field("Token", tokenLabel(c.mint))) + base,
                         Risk.WARN, "The old Transfer instruction has no decimals; the amount is in smallest units" + if (mayChange) ". $ADDRESS_MATCH_ONLY" else "",
-                        headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner), ownerMayChange = mayChange))
+                        headline = Headline("$rawAmount ${KnownTokens.symbol(c.mint) ?: ""}".trim(), label(c.owner), provenOrSelf(c.owner), ownerMayChange = mayChange, unknownToken = unlisted(c.mint)))
                     else -> InstructionView("Transfer token ($prog)", base, Risk.WARN,
                         "The old Transfer instruction does not name the token, so the recipient wallet cannot be confirmed offline",
                         headline = Headline(rawAmount, "token account ${acc(1)}", RecipientStatus.UNKNOWN))
@@ -594,14 +599,15 @@ class Describer(
                 val dst = raw(msg, ix.accounts.getOrNull(2))
                 val decimals = d.u8(9)
                 val amount = Field("Amount", "${scale(d.u64(1), decimals)} ${mint?.let { KnownTokens.symbol(it) } ?: ""}".trim(), true)
+                val sent = unlisted(mint ?: acc(1))
                 val tail = listOf(Field("From token account", acc(0)), Field("To token account", acc(2)), Field("Signer", acc(3)))
                 val title = "Transfer token ($prog)"
                 if (mint == null || dst == null) {
                     return InstructionView(title, listOf(Field("Token", acc(1), true), amount) + tail, Risk.DANGER,
                         "The token or the recipient account is in an address lookup table; who gets it cannot be confirmed offline",
-                        headline = Headline(amount.value, acc(2), RecipientStatus.UNKNOWN))
+                        headline = Headline(amount.value, acc(2), RecipientStatus.UNKNOWN, unknownToken = sent))
                 }
-                val unverified = Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN)
+                val unverified = Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN, unknownToken = sent)
                 val head = listOf(Field("Token", tokenLabel(mint), true), amount)
                 val viaCreate = created.firstOrNull { it.valid && it.ata == dst && it.mint == mint && it.tokenProgram == program && before(it) }
                 val ownOwner = ownAccounts.keys.firstOrNull { Pda.associatedTokenAccount(it, mint, program) == dst }
@@ -610,19 +616,19 @@ class Describer(
                 if (viaCreate != null && !ownerChanging(dst)) provenInTx += viaCreate.ata
                 when {
                     ownerChanging(dst) -> InstructionView(title, head + tail, Risk.DANGER, ownerChangeNote,
-                        headline = Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN))
+                        headline = unverified)
                     viaCreate != null -> InstructionView(title, head + walletField(viaCreate.owner, false) + tail,
                         note = "Checked offline: this transaction first creates/checks the standard associated token account (ATA) of this wallet and then transfers, with no program in between that could change it",
-                        headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner)))
+                        headline = Headline(amount.value, label(viaCreate.owner), provenOrSelf(viaCreate.owner), unknownToken = sent))
                     ownOwner != null -> InstructionView(title, head + walletField(ownOwner, classic) + tail,
                         note = "Address match: the recipient account is the address of this wallet's own associated token account (ATA)" + if (classic) ". $ADDRESS_MATCH_ONLY" else "",
-                        headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF, ownerMayChange = classic))
+                        headline = Headline(amount.value, label(ownOwner), RecipientStatus.SELF, ownerMayChange = classic, unknownToken = sent))
                     decoy != null -> InstructionView(title, head + tail, Risk.DANGER,
                         "The transaction creates a token account for ${decoy.owner}, but the tokens go to a different account! This is a typical recipient-swap attack.",
-                        RecipientCheck(mint, program, dst), Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ Possible recipient-swap attack: the recipient account is not the account created in the transaction"))
+                        RecipientCheck(mint, program, dst), Headline(amount.value, "token account ${acc(2)}", RecipientStatus.UNKNOWN, "⛔ Possible recipient-swap attack: the recipient account is not the account created in the transaction", unknownToken = sent))
                     remembered != null -> InstructionView(title, head + walletField(remembered.owner, classic) + tail,
                         note = "Address match: same as the ATA address of a recipient checked before (address book)" + if (classic) ". $ADDRESS_MATCH_ONLY" else "",
-                        headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner), ownerMayChange = classic))
+                        headline = Headline(amount.value, label(remembered.owner), provenOrSelf(remembered.owner), ownerMayChange = classic, unknownToken = sent))
                     else -> InstructionView(title, head + tail, Risk.WARN,
                         "“To” is the recipient's token account, not a wallet address. Nothing in the transaction proves whose it is. Enter the recipient's wallet address to check it (it is remembered afterwards).",
                         RecipientCheck(mint, program, dst), unverified)
@@ -656,7 +662,7 @@ class Describer(
                     else "${d.u64(1)} smallest units"
                 InstructionView("Burn tokens (Burn)", listOf(Field("Token account", acc(0)), Field("Token", tokenLabel(acc(1))), Field("Amount", amount, true)),
                     Risk.DANGER, "The tokens are destroyed permanently and cannot be recovered",
-                    headline = Headline(amount, "burned (gone forever)", RecipientStatus.UNKNOWN, alert = "⛔ The tokens will be destroyed permanently"))
+                    headline = Headline(amount, "burned (gone forever)", RecipientStatus.UNKNOWN, alert = "⛔ The tokens will be destroyed permanently", unknownToken = unlisted(mint ?: acc(1))))
             }
             17 -> InstructionView("Sync wSOL balance (SyncNative)", listOf(Field("Account", acc(0))))
             1, 16, 18 -> {
@@ -739,6 +745,8 @@ class Describer(
         }
         return "(invalid index)"
     }
+
+    private fun unlisted(mint: String): String? = mint.takeIf { KnownTokens.symbol(it) == null }
 
     private fun tokenLabel(mintField: String): String {
         val mint = mintField.substringBefore(" (")

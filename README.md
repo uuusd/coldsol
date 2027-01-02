@@ -85,6 +85,8 @@ Typing the password eats most of that window. You can unlock first and then star
 1. ColdSol Scan tab → **Unlock in advance** (pick the wallet if you have several) → enter the password.
 2. Start the transfer in Solflare, scan, review, tap "Sign (already unlocked)" — the signature QR appears immediately.
 
+Only transactions can use it: a message does not expire, so signing one always asks for authentication and ends the unlock.
+
 The unlocked seed lives only in memory and is wiped as soon as any of these happens: one transaction is signed, 3 minutes pass, you tap "Lock", the screen turns off, or you leave the app. The screen stays on while unlocked. Risk-confirmation rules are unchanged.
 
 ## Staking
@@ -109,7 +111,7 @@ Solflare's native staking (staking SOL with a chosen validator) is parsed instru
 | --- | --- |
 | No network permission | The manifest does not request `INTERNET`; the OS makes any network connection impossible |
 | Seed encryption | AES-256-GCM with a non-exportable key in Android Keystore (StrongBox preferred) |
-| Authentication on every use | Keys require authentication on every use (timeout = 0); every signature needs a PIN/biometric |
+| Authentication on every use | Keys require authentication on every use (timeout = 0); every signature needs its own PIN/biometric, for a transaction up to 3 minutes in advance |
 | PIN-only mode (default) | Can be set to accept only the screen-lock PIN and not fingerprints, so nobody can force your finger onto the sensor. Switching re-encrypts with a new key (two slots, so cancelling midway never loses the seed) |
 | Offline recipient verification | Derives ATAs (PDAs) offline to prove a token account belongs to the displayed wallet; detects decoy transactions that "create an ATA for A but actually pay B"; red when the recipient is in a lookup table |
 | Deletion requires authentication | Deleting a wallet requires authentication |
@@ -129,7 +131,7 @@ Solflare's native staking (staking SOL with a chosen validator) is parsed instru
 - SPL token transfers: if the transaction does not create the ATA and the recipient is not an account of this wallet, the offline side cannot know the recipient's wallet automatically; you must enter the recipient's address manually to check it (a yellow warning is shown). The legacy `Transfer` instruction does not include the mint, so this check is not possible for it.
 - In v0 transactions that use address lookup tables (ALTs), some accounts cannot be resolved offline and are labeled "lookup table #n"; a recipient inside a lookup table is shown red.
 - The mnemonic and BIP39 passphrase exist in memory as strings while being typed and cannot be actively wiped (they wait for garbage collection). Seed byte arrays and private keys are zeroed immediately after use.
-- Built-in token names are limited to USDC, USDT, wSOL, PYUSD, JUP and BONK; other tokens show their mint address — check it yourself.
+- Built-in token names are limited to USDC, USDT, wSOL, PYUSD, JUP and BONK; other tokens are shown as "unknown token" with their full mint address on the first screen (yellow) — check it yourself.
 - Native staking (Stake program) is fully parsed; see "Staking" above. Liquid staking (Marinade, Jito, Sanctum, …) and swaps are not specifically parsed: they can be signed but show up as "unknown program call" (red, high risk).
 - The full flow has been tested on an Android 15 emulator (see "Emulator tests"), but **real camera scanning and the StrongBox chip can only be verified on real hardware**. Test with a small amount first.
 
